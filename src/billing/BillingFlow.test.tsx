@@ -262,11 +262,13 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
     await user.type(scanInput, '0089012345{enter}');
     const kurtiCard1 = screen.getByRole('article', { name: 'Cotton Kurti cart line 1' });
     expect(within(kurtiCard1).getByLabelText('Quantity (Cotton Kurti)')).toHaveValue('2');
+    expect(within(kurtiCard1).getByLabelText('Unit price (₹)')).toHaveValue('850.00');
 
-    // 3. Edit discount on line 1, then scan branded item again -> keeps a separate line 2!
-    const discountInput = within(kurtiCard1).getByLabelText('Line discount (₹)');
-    await user.type(discountInput, '50');
+    // 3. Edit discount (%) on line 1 (10% of 1700 = 170.00), then scan branded item again -> keeps a separate line 2!
+    const discountInput = within(kurtiCard1).getByLabelText('Line discount (%)');
+    await user.type(discountInput, '10');
     expect(document.activeElement).toBe(discountInput);
+    expect(within(kurtiCard1).getByText('10% = -₹170.00')).toBeInTheDocument();
 
     await user.type(scanInput, '0089012345{enter}');
     const kurtiCard2 = await screen.findByRole('article', {
@@ -312,18 +314,20 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
     // Cashier's focus was NOT stolen while editing qtyLine2!
     expect(document.activeElement).toBe(qtyLine2);
 
-    // Wait for preview total: 2*850 - 50 + 1*850 + 1*4500 = 7000.00 (subtotal 7050 - 50 = 7000.00)
+    // Wait for preview total: 2*850 - 170 + 1*850 + 1*4500 = 6880.00 (subtotal 7050 - 170 = 6880.00)
     const billTotalRow = screen.getByText('Bill Total').closest('.billing-total-row') as HTMLElement;
     await waitFor(() => {
-      expect(within(billTotalRow).getByText('₹7,000.00')).toBeInTheDocument();
+      expect(within(billTotalRow).getByText('₹6,880.00')).toBeInTheDocument();
     });
+    expect(screen.getByText('Cotton Kurti (2 × ₹850.00)')).toBeInTheDocument();
+    expect(screen.getByText('Discount (10%)')).toBeInTheDocument();
 
-    // Split payment: Cash 3000 + UPI remaining (4000.00)
+    // Split payment: Cash 3000 + UPI remaining (3880.00)
     await user.click(screen.getByRole('button', { name: 'Split Cash + UPI' }));
     await user.type(screen.getByLabelText('Amount (₹) (1)'), '3000');
     const fillButtons = screen.getAllByRole('button', { name: 'Fill remaining' });
     await user.click(fillButtons[1]);
-    expect(screen.getByLabelText('Amount (₹) (2)')).toHaveValue('4000.00');
+    expect(screen.getByLabelText('Amount (₹) (2)')).toHaveValue('3880.00');
     await user.type(screen.getAllByLabelText('Payment reference (optional)')[1], 'UPI-REF-88');
 
     await user.click(screen.getByRole('button', { name: 'Complete Bill' }));
@@ -335,14 +339,14 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
     expect(submittedKey).toBeTruthy();
     expect(submittedPayload).toEqual({
       lines: [
-        { skuId: 'sku-kurti', quantity: 2, discountAmount: '50.00' },
+        { skuId: 'sku-kurti', quantity: 2, discountAmount: '170.00' },
         { skuId: 'sku-kurti', quantity: 1 },
         { skuId: 'sku-saree', quantity: 1, batchId: 'batch-silk-77' },
       ],
-      expectedTotal: '7000.00',
+      expectedTotal: '6880.00',
       payments: [
         { mode: 'CASH', amount: '3000.00' },
-        { mode: 'UPI', amount: '4000.00', reference: 'UPI-REF-88' },
+        { mode: 'UPI', amount: '3880.00', reference: 'UPI-REF-88' },
       ],
     });
 
@@ -504,6 +508,87 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
       await within(trouserCard).findByText(/Insufficient stock: only 1 sellable unit available/i),
     ).toBeInTheDocument();
     expect(screen.getByText('Linen Shirt')).toBeInTheDocument();
+  });
+
+  it('clears empty barcode error when browsing products, shows stock in picker, pre-fills unit price, and calculates percentage discount on checkout summary', async () => {
+    const user = userEvent.setup();
+
+    const skuItem: SkuListItem = {
+      skuId: 'sku-polo',
+      productId: 'prod-polo',
+      productName: 'Polo Tshirt',
+      size: 'L',
+      skuCode: 'POLO-L',
+      defaultSellingPrice: '700.00',
+      sellableQuantity: 5,
+      active: true,
+      version: 1,
+    };
+    const zeroStockSku: SkuListItem = {
+      skuId: 'sku-zero',
+      productId: 'prod-zero',
+      productName: 'Empty Tee',
+      size: 'M',
+      skuCode: 'ZERO-M',
+      defaultSellingPrice: '500.00',
+      sellableQuantity: 0,
+      active: true,
+      version: 1,
+    };
+
+    const previewBill = vi.fn(async (lines: BillLineInput[]) =>
+      computeMockPreview(lines, {
+        'sku-polo': {
+          skuCode: 'POLO-L',
+          productName: 'Polo Tshirt',
+          size: 'L',
+          unitSellingPrice: '700.00',
+          availableQuantity: 5,
+        },
+      }),
+    );
+
+    const billing = makeMockBillingApi({ previewBill });
+    const inventory = makeMockInventoryApi({
+      listInventory: vi.fn(async () => ({ items: [], page: 0, size: 5, total: 0 })),
+    });
+    const catalog = makeMockCatalogApi({
+      listSkus: vi.fn(async () => ({ items: [skuItem, zeroStockSku], page: 0, size: 10, total: 2 })),
+    });
+
+    renderWithRouter(
+      <BillingCounterPage billing={billing} inventory={inventory} catalog={catalog} />,
+    );
+
+    // Trigger empty barcode error first, then open Search / Browse Products
+    await user.click(screen.getByRole('button', { name: 'Lookup barcode' }));
+    expect(screen.getByText('Scan or enter a barcode first.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Search / Browse Products' }));
+    expect(screen.queryByText('Scan or enter a barcode first.')).not.toBeInTheDocument();
+
+    const picker = await screen.findByRole('dialog', { name: 'Select active SKU' });
+    expect(await within(picker).findByText('0 (Out of stock)')).toBeInTheDocument();
+
+    const selectBtns = within(picker).getAllByRole('button', { name: 'Select' });
+    await user.click(selectBtns[0]);
+
+    const card = await screen.findByRole('article', { name: 'Polo Tshirt cart line 1' });
+    expect(within(card).getByLabelText('Unit price (₹)')).toHaveValue('700.00');
+
+    const discountPctInput = within(card).getByLabelText('Line discount (%)');
+    await user.type(discountPctInput, '15');
+
+    expect(within(card).getByText('15% = -₹105.00')).toBeInTheDocument();
+    const breakdown = screen.getByLabelText('Itemized calculation');
+    expect(within(breakdown).getByText('Polo Tshirt (1 × ₹700.00)')).toBeInTheDocument();
+    expect(within(breakdown).getByText('Discount (15%)')).toBeInTheDocument();
+    expect(within(breakdown).getByText('-₹105.00')).toBeInTheDocument();
+
+    const billTotalRow = screen.getByText('Bill Total').closest('.billing-total-row') as HTMLElement;
+    await waitFor(() => {
+      expect(within(billTotalRow).getByText('₹595.00')).toBeInTheDocument();
+    });
   });
 
   it('enforces customer requirement on partial/full credit, allows inline customer creation keeping cart intact, blocks overpayment, and handles Idempotency-Key retries plus 409 PRICE_CHANGED', async () => {

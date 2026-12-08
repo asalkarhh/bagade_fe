@@ -24,6 +24,7 @@ import {
 } from '../utils/inrPrice.ts';
 import { billingApi, type BillingApi } from './billingApi.ts';
 import {
+  computeCartSummary,
   findMergeableCartLineIndex,
   generateBillIdempotencyKey,
   parsePositiveWholeQuantity,
@@ -131,6 +132,7 @@ export function BillingCounterPage({
     requestId?: string | null;
   } | null>(null);
   const [notFoundBarcode, setNotFoundBarcode] = useState<string | null>(null);
+  const [clearBarcodeErrorSignal, setClearBarcodeErrorSignal] = useState(0);
   const [isResolvingSkuBatches, setIsResolvingSkuBatches] = useState(false);
   const [focusReturnTick, setFocusReturnTick] = useState(0);
 
@@ -228,7 +230,7 @@ export function BillingCounterPage({
         const mergeIdx = findMergeableCartLineIndex(prev, {
           skuId: item.skuId,
           batchId: item.batchId,
-          discountAmount: null,
+          discountPercent: null,
           unitPriceOverride: null,
         });
 
@@ -264,7 +266,7 @@ export function BillingCounterPage({
             availableBatches: item.availableBatches,
             quantityRaw: '1',
             discountRaw: '',
-            priceOverrideRaw: '',
+            priceOverrideRaw: item.defaultSellingPrice,
           },
         ];
       });
@@ -363,6 +365,8 @@ export function BillingCounterPage({
   );
 
   const openSkuPickerWithQuery = (initialQuery: string) => {
+    setBarcodeLookupError(null);
+    setClearBarcodeErrorSignal((prev) => prev + 1);
     setSkuPickerInitialQuery(initialQuery);
     setIsSkuPickerOpen(true);
   };
@@ -372,6 +376,7 @@ export function BillingCounterPage({
       setIsSkuPickerOpen(false);
       setBarcodeLookupError(null);
       setNotFoundBarcode(null);
+      setClearBarcodeErrorSignal((prev) => prev + 1);
       setIsResolvingSkuBatches(true);
 
       let sellableBatches: EligibleBatch[] = [];
@@ -494,6 +499,7 @@ export function BillingCounterPage({
   };
 
   const lineValidations = useMemo(() => cartLines.map((line) => validateCartLine(line)), [cartLines]);
+  const cartSummary = useMemo(() => computeCartSummary(cartLines), [cartLines]);
 
   const hasLineValidationError = useMemo(
     () => lineValidations.some((entry) => !entry.valid),
@@ -632,7 +638,21 @@ export function BillingCounterPage({
     [paymentRowValidations],
   );
 
-  const previewTotalPaise = activePreview ? parseInrToPaise(activePreview.total) : null;
+  const displaySubtotal =
+    activePreview?.subtotal ??
+    (cartLines.length > 0 ? formatPaiseToInr(cartSummary.subtotalPaise) : null);
+  const displayDiscountTotal =
+    activePreview?.discountTotal ??
+    (cartLines.length > 0 ? formatPaiseToInr(cartSummary.discountTotalPaise) : null);
+  const displayTotal =
+    activePreview?.total ??
+    (cartLines.length > 0 ? formatPaiseToInr(cartSummary.totalPaise) : null);
+
+  const previewTotalPaise = activePreview
+    ? parseInrToPaise(activePreview.total)
+    : cartLines.length > 0 && !hasLineValidationError
+      ? cartSummary.totalPaise
+      : null;
   const isOverpaid = previewTotalPaise !== null && paidPaise > previewTotalPaise;
   const balanceDuePaise =
     previewTotalPaise !== null ? Math.max(0, previewTotalPaise - paidPaise) : null;
@@ -967,6 +987,7 @@ export function BillingCounterPage({
               isLookingUp={isLookingUpBarcode}
               lookupError={barcodeLookupError}
               disabled={isSubmitting || isResolvingSkuBatches}
+              clearErrorSignal={clearBarcodeErrorSignal}
               inputRef={barcodeInputRef}
               onLookupCode={handleLookupBarcode}
             />
@@ -1035,6 +1056,7 @@ export function BillingCounterPage({
                       ? activePreview.lines[index]
                       : null;
                   const validation = lineValidations[index];
+                  const lineCalc = cartSummary.lines[index];
                   const batchOptions =
                     previewLine && previewLine.selectableBatches.length > 0
                       ? previewLine.selectableBatches
@@ -1053,8 +1075,14 @@ export function BillingCounterPage({
 
                   const qtyInputId = `cart-qty-${line.localId}`;
                   const overrideInputId = `cart-override-${line.localId}`;
+                  const overrideErrorId = `cart-override-error-${line.localId}`;
                   const discountInputId = `cart-discount-${line.localId}`;
+                  const discountHintId = `cart-discount-hint-${line.localId}`;
+                  const discountErrorId = `cart-discount-error-${line.localId}`;
                   const qtyNum = parsePositiveWholeQuantity(line.quantityRaw) ?? 1;
+                  const lineTotalDisplay = previewLine
+                    ? previewLine.lineTotal
+                    : formatPaiseToInr(lineCalc.lineTotalPaise);
 
                   return (
                     <article
@@ -1087,11 +1115,14 @@ export function BillingCounterPage({
                         </div>
 
                         <div className="billing-cart-item__total">
-                          {previewLine ? (
-                            <span>{formatInrDisplay(previewLine.lineTotal)}</span>
-                          ) : (
-                            <span>Pending preview…</span>
-                          )}
+                          <span>{formatInrDisplay(lineTotalDisplay)}</span>
+                          {lineCalc.discountPaise > 0 && lineCalc.discountPercentLabel ? (
+                            <span className="billing-cart-item__discount-tag">
+                              {formatInrDisplay(formatPaiseToInr(lineCalc.lineSubtotalPaise))} −{' '}
+                              {lineCalc.discountPercentLabel} (-
+                              {formatInrDisplay(formatPaiseToInr(lineCalc.discountPaise))})
+                            </span>
+                          ) : null}
                         </div>
                       </div>
 
@@ -1184,10 +1215,11 @@ export function BillingCounterPage({
 
                         <div className="catalog-field">
                           <label htmlFor={overrideInputId} className="catalog-label">
-                            Unit price override (₹)
+                            Unit price (₹)
                           </label>
                           <input
                             id={overrideInputId}
+                            name={`unitPrice-${line.localId}`}
                             type="text"
                             inputMode="decimal"
                             className="catalog-input"
@@ -1198,9 +1230,12 @@ export function BillingCounterPage({
                               updateCartLine(line.localId, { priceOverrideRaw: event.target.value })
                             }
                             aria-invalid={validation?.errors.priceOverride ? 'true' : 'false'}
+                            aria-describedby={
+                              validation?.errors.priceOverride ? overrideErrorId : undefined
+                            }
                           />
                           {validation?.errors.priceOverride ? (
-                            <p className="catalog-field-error" role="alert">
+                            <p id={overrideErrorId} className="catalog-field-error" role="alert">
                               {validation.errors.priceOverride}
                             </p>
                           ) : null}
@@ -1208,24 +1243,37 @@ export function BillingCounterPage({
 
                         <div className="catalog-field">
                           <label htmlFor={discountInputId} className="catalog-label">
-                            Line discount (₹)
+                            Line discount (%)
                           </label>
                           <input
                             id={discountInputId}
+                            name={`discountPercent-${line.localId}`}
                             type="text"
                             inputMode="decimal"
                             className="catalog-input"
-                            placeholder="0.00"
+                            placeholder="0"
                             value={line.discountRaw}
                             disabled={isSubmitting}
                             onChange={(event) =>
                               updateCartLine(line.localId, { discountRaw: event.target.value })
                             }
                             aria-invalid={validation?.errors.discount ? 'true' : 'false'}
+                            aria-describedby={
+                              validation?.errors.discount
+                                ? discountErrorId
+                                : lineCalc.discountPaise > 0
+                                  ? discountHintId
+                                  : undefined
+                            }
                           />
                           {validation?.errors.discount ? (
-                            <p className="catalog-field-error" role="alert">
+                            <p id={discountErrorId} className="catalog-field-error" role="alert">
                               {validation.errors.discount}
+                            </p>
+                          ) : lineCalc.discountPaise > 0 && lineCalc.discountPercentLabel ? (
+                            <p id={discountHintId} className="catalog-field-hint">
+                              {lineCalc.discountPercentLabel} = -
+                              {formatInrDisplay(formatPaiseToInr(lineCalc.discountPaise))}
                             </p>
                           ) : null}
                         </div>
@@ -1323,19 +1371,47 @@ export function BillingCounterPage({
             ) : null}
 
             <div className="billing-totals-box" aria-live="polite">
+              {cartLines.length > 0 ? (
+                <div className="billing-calc-breakdown" aria-label="Itemized calculation">
+                  {cartLines.map((line, index) => {
+                    const calc = cartSummary.lines[index];
+                    const qtyLabel = calc.quantity ?? 0;
+                    return (
+                      <div key={line.localId} className="billing-calc-line">
+                        <div className="billing-total-row billing-total-row--detail">
+                          <span>
+                            {line.productName} ({qtyLabel} × {formatInrDisplay(calc.unitPrice)})
+                          </span>
+                          <span>{formatInrDisplay(formatPaiseToInr(calc.lineSubtotalPaise))}</span>
+                        </div>
+                        {calc.discountPaise > 0 && calc.discountPercentLabel ? (
+                          <div className="billing-total-row billing-total-row--discount-detail">
+                            <span>Discount ({calc.discountPercentLabel})</span>
+                            <span>
+                              -{formatInrDisplay(formatPaiseToInr(calc.discountPaise))}
+                            </span>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
               <div className="billing-total-row">
                 <span>Subtotal</span>
-                <span>{activePreview ? formatInrDisplay(activePreview.subtotal) : '—'}</span>
+                <span>{displaySubtotal !== null ? formatInrDisplay(displaySubtotal) : '—'}</span>
               </div>
               <div className="billing-total-row">
                 <span>Discount</span>
                 <span>
-                  {activePreview ? `-${formatInrDisplay(activePreview.discountTotal)}` : '—'}
+                  {displayDiscountTotal !== null
+                    ? `-${formatInrDisplay(displayDiscountTotal)}`
+                    : '—'}
                 </span>
               </div>
               <div className="billing-total-row billing-total-row--grand">
                 <span>Bill Total</span>
-                <span>{activePreview ? formatInrDisplay(activePreview.total) : '—'}</span>
+                <span>{displayTotal !== null ? formatInrDisplay(displayTotal) : '—'}</span>
               </div>
               <div className="billing-total-row">
                 <span>Amount received</span>
@@ -1350,7 +1426,7 @@ export function BillingCounterPage({
                 </span>
               </div>
               {isPreviewLoading ? (
-                <p className="catalog-field-hint">Calculating backend preview totals…</p>
+                <p className="catalog-field-hint">Verifying totals and stock with server…</p>
               ) : (
                 <p className="catalog-field-hint">
                   Prices and stock availability are verified again when the bill is posted.
@@ -1620,6 +1696,7 @@ export function BillingCounterPage({
         open={isSkuPickerOpen}
         api={catalog}
         initialQuery={skuPickerInitialQuery}
+        showStock
         onClose={() => setIsSkuPickerOpen(false)}
         onSelect={(sku) => {
           void handleSelectSkuFromPicker(sku);

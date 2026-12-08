@@ -49,7 +49,8 @@
 
   .billing-cart-item--issue {
     border-color: var(--danger-border);
-    background-color: var(--danger-bg);
+    border-inline-start-width: 4px;
+    background-color: var(--bg-surface);
   }
 
   .billing-cart-item__top {
@@ -80,6 +81,9 @@
   }
 
   .billing-cart-item__total {
+    display: grid;
+    gap: 0.15rem;
+    justify-items: end;
     font-weight: 700;
     font-size: 1.0625rem;
     font-variant-numeric: tabular-nums;
@@ -87,11 +91,17 @@
     white-space: nowrap;
   }
 
+  .billing-cart-item__discount-tag {
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--success-text);
+  }
+
   .billing-cart-item__controls {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
     gap: 0.75rem;
-    align-items: end;
+    align-items: start;
   }
 
   .billing-qty-stepper {
@@ -115,6 +125,18 @@
     gap: 0.5rem;
   }
 
+  .billing-calc-breakdown {
+    display: grid;
+    gap: 0.35rem;
+    padding-block-end: 0.5rem;
+    border-block-end: 1px dashed var(--border-subtle);
+  }
+
+  .billing-calc-line {
+    display: grid;
+    gap: 0.15rem;
+  }
+
   .billing-total-row {
     display: flex;
     justify-content: space-between;
@@ -122,6 +144,17 @@
     gap: 0.75rem;
     font-size: 0.9375rem;
     font-variant-numeric: tabular-nums;
+  }
+
+  .billing-total-row--detail {
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+  }
+
+  .billing-total-row--discount-detail {
+    font-size: 0.8125rem;
+    color: var(--success-text);
+    padding-inline-start: 0.75rem;
   }
 
   .billing-total-row--grand {
@@ -243,6 +276,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--danger-border);
+    background-color: var(--danger-bg);
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--danger-text);

@@ -9,6 +9,7 @@ export interface SkuPickerModalProps {
   open: boolean;
   api: CatalogApi;
   initialQuery?: string;
+  showStock?: boolean;
   onClose: () => void;
   onSelect: (sku: SkuListItem) => void;
 }
@@ -25,10 +26,12 @@ interface SkuPickerState {
 function SkuPickerContent({
   api,
   initialQuery = '',
+  showStock = false,
   onSelect,
 }: {
   api: CatalogApi;
   initialQuery?: string;
+  showStock?: boolean;
   onSelect: (sku: SkuListItem) => void;
 }) {
   const searchId = useId();
@@ -190,6 +193,11 @@ function SkuPickerContent({
                 <th scope="col" className="cell-num">
                   Price
                 </th>
+                {showStock ? (
+                  <th scope="col" className="cell-num">
+                    Stock
+                  </th>
+                ) : null}
                 <th scope="col">Select</th>
               </tr>
             </thead>
@@ -204,6 +212,13 @@ function SkuPickerContent({
                   <td data-label="Price" className="cell-num">
                     {formatInrDisplay(sku.defaultSellingPrice)}
                   </td>
+                  {showStock ? (
+                    <td data-label="Stock" className="cell-num">
+                      {sku.sellableQuantity > 0
+                        ? sku.sellableQuantity
+                        : '0 (Out of stock)'}
+                    </td>
+                  ) : null}
                   <td data-label="Select">
                     <button
                       type="button"
@@ -251,12 +266,21 @@ export function SkuPickerModal({
   open,
   api,
   initialQuery = '',
+  showStock = false,
   onClose,
   onSelect,
 }: SkuPickerModalProps) {
   return (
     <ModalDialog open={open} title="Select active SKU" onClose={onClose}>
-      {open ? <SkuPickerContent key={initialQuery} api={api} initialQuery={initialQuery} onSelect={onSelect} /> : null}
+      {open ? (
+        <SkuPickerContent
+          key={initialQuery}
+          api={api}
+          initialQuery={initialQuery}
+          showStock={showStock}
+          onSelect={onSelect}
+        />
+      ) : null}
     </ModalDialog>
   );
 }

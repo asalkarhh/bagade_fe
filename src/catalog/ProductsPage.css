@@ -209,6 +209,7 @@
     text-transform: uppercase;
     letter-spacing: 0.03em;
     color: var(--text-secondary);
+    text-align: start;
     white-space: nowrap;
   }
 
@@ -216,6 +217,12 @@
     font-weight: 600;
     color: var(--text-primary);
     text-align: start;
+  }
+
+  .catalog-table--centered thead th,
+  .catalog-table--centered tbody th,
+  .catalog-table--centered tbody td {
+    text-align: center;
   }
 
   .catalog-table tbody tr:hover {
@@ -268,6 +275,9 @@
   }
 
   .btn-table-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     min-block-size: 2.5rem;
     padding-block: 0.35rem;
     padding-inline: 0.65rem;
@@ -277,6 +287,7 @@
     color: var(--text-primary);
     font-size: 0.875rem;
     font-weight: 600;
+    text-decoration: none;
     cursor: pointer;
     white-space: nowrap;
   }

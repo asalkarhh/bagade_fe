@@ -62,6 +62,7 @@ export interface BarcodeScannerPanelProps {
   isLookingUp: boolean;
   lookupError: { message: string; requestId?: string | null } | null;
   disabled?: boolean;
+  clearErrorSignal?: number;
   inputRef?: RefObject<HTMLInputElement | null>;
   onLookupCode: (rawCode: string) => Promise<boolean>;
 }
@@ -70,6 +71,7 @@ export function BarcodeScannerPanel({
   isLookingUp,
   lookupError,
   disabled = false,
+  clearErrorSignal,
   inputRef,
   onLookupCode,
 }: BarcodeScannerPanelProps) {
@@ -79,10 +81,18 @@ export function BarcodeScannerPanel({
   const resolvedInputRef = inputRef ?? localInputRef;
 
   const [codeInput, setCodeInput] = useState('');
-  const [inputError, setInputError] = useState<string | null>(null);
+  const [inputErrorState, setInputErrorState] = useState<{
+    signal: number | undefined;
+    message: string;
+  } | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [isStartingCamera, setIsStartingCamera] = useState(false);
   const [cameraNotice, setCameraNotice] = useState<string | null>(null);
+
+  const inputError =
+    inputErrorState !== null && inputErrorState.signal === clearErrorSignal
+      ? inputErrorState.message
+      : null;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -121,17 +131,20 @@ export function BarcodeScannerPanel({
     async (raw: string) => {
       const trimmed = raw.trim();
       if (!trimmed) {
-        setInputError('Scan or enter a barcode first.');
+        setInputErrorState({
+          signal: clearErrorSignal,
+          message: 'Scan or enter a barcode first.',
+        });
         resolvedInputRef.current?.focus();
         return;
       }
-      setInputError(null);
+      setInputErrorState(null);
       const shouldClear = await onLookupCode(trimmed);
       if (shouldClear && mountedRef.current) {
         setCodeInput('');
       }
     },
-    [onLookupCode, resolvedInputRef],
+    [clearErrorSignal, onLookupCode, resolvedInputRef],
   );
 
   useEffect(() => {
@@ -210,7 +223,7 @@ export function BarcodeScannerPanel({
       return;
     }
     setCameraNotice(null);
-    setInputError(null);
+    setInputErrorState(null);
 
     if (
       typeof navigator === 'undefined' ||
@@ -301,7 +314,7 @@ export function BarcodeScannerPanel({
             onChange={(event) => {
               setCodeInput(event.target.value);
               if (inputError && event.target.value.trim()) {
-                setInputError(null);
+                setInputErrorState(null);
               }
             }}
             onKeyDown={handleBarcodeKeyDown}

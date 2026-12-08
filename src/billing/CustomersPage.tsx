@@ -367,7 +367,7 @@ export function CustomersPage({ api = billingApi }: CustomersPageProps) {
             aria-labelledby={captionId}
             className="catalog-table-wrapper"
           >
-            <table className="catalog-table">
+            <table className="catalog-table catalog-table--centered">
               <caption className="visually-hidden">
                 Customer directory with contact details and link to view bills
               </caption>
