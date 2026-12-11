@@ -2,10 +2,19 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { Link } from 'react-router-dom';
 import { isAbortError, isApiClientError } from '../api/errors.ts';
 import { formatInrDisplay, formatPaiseToInr, parseInrToPaise } from '../utils/inrPrice.ts';
+import { getShopLocalDateIso } from '../utils/shopDate.ts';
 import { ExpenseFormModal } from './components/ExpenseFormModal.tsx';
 import { expensesApi, type ExpensesApi } from './expensesApi.ts';
-import { OPERATING_EXPENSE_CATEGORY_SUGGESTIONS, type Expense } from './types.ts';
+import {
+  DAILY_EXPENSE_PRESETS,
+  EXPENSE_RELATED_TO_LABELS,
+  OPERATING_EXPENSE_CATEGORY_SUGGESTIONS,
+  type Expense,
+  type ExpenseDailySummary,
+  type ExpenseRelatedToType,
+} from './types.ts';
 import '../catalog/ProductsPage.css';
+import '../staff/Staff.css';
 
 export interface ExpensesPageProps {
   api?: ExpensesApi;
@@ -25,16 +34,19 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
   const toDateId = useId();
   const categoryFilterId = useId();
   const categoryListId = useId();
+  const relatedToFilterId = useId();
   const pageSizeId = useId();
   const tableHeadingId = useId();
 
   const [fromInput, setFromInput] = useState('');
   const [toInput, setToInput] = useState('');
   const [categoryInput, setCategoryInput] = useState('');
+  const [relatedToInput, setRelatedToInput] = useState<ExpenseRelatedToType | ''>('');
 
   const [appliedFrom, setAppliedFrom] = useState('');
   const [appliedTo, setAppliedTo] = useState('');
   const [appliedCategory, setAppliedCategory] = useState('');
+  const [appliedRelatedTo, setAppliedRelatedTo] = useState<ExpenseRelatedToType | ''>('');
   const [filterValidationError, setFilterValidationError] = useState<string | null>(null);
 
   const [page, setPage] = useState(0);
@@ -42,16 +54,21 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
   const [refreshTick, setRefreshTick] = useState(0);
 
   const [queryState, setQueryState] = useState<ExpensesQueryState | null>(null);
+  const [dailySummary, setDailySummary] = useState<ExpenseDailySummary | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   const [modalState, setModalState] = useState<{
     open: boolean;
     mode: 'create' | 'edit';
     expense: Expense | null;
+    presetCategory: string;
+    presetRelatedToType: ExpenseRelatedToType;
   }>({
     open: false,
     mode: 'create',
     expense: null,
+    presetCategory: '',
+    presetRelatedToType: 'SHOP',
   });
 
   const requestSeqRef = useRef(0);
@@ -66,10 +83,11 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
         from: appliedFrom,
         to: appliedTo,
         category: appliedCategory,
+        relatedToType: appliedRelatedTo,
         page,
         size: pageSize,
       }),
-    [appliedCategory, appliedFrom, appliedTo, page, pageSize],
+    [appliedCategory, appliedFrom, appliedRelatedTo, appliedTo, page, pageSize],
   );
 
   const fetchExpensesNow = useCallback(
@@ -80,6 +98,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
           from: appliedFrom || undefined,
           to: appliedTo || undefined,
           category: appliedCategory || undefined,
+          relatedToType: appliedRelatedTo || undefined,
           page,
           size: pageSize,
         },
@@ -98,7 +117,16 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
       });
       return result.items;
     },
-    [api, appliedCategory, appliedFrom, appliedTo, currentQueryKey, page, pageSize],
+    [
+      api,
+      appliedCategory,
+      appliedFrom,
+      appliedRelatedTo,
+      appliedTo,
+      currentQueryKey,
+      page,
+      pageSize,
+    ],
   );
 
   useEffect(() => {
@@ -112,6 +140,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
             from: appliedFrom || undefined,
             to: appliedTo || undefined,
             category: appliedCategory || undefined,
+            relatedToType: appliedRelatedTo || undefined,
             page,
             size: pageSize,
           },
@@ -148,7 +177,35 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
     return () => {
       controller.abort();
     };
-  }, [api, appliedCategory, appliedFrom, appliedTo, currentQueryKey, page, pageSize, refreshTick]);
+  }, [
+    api,
+    appliedCategory,
+    appliedFrom,
+    appliedRelatedTo,
+    appliedTo,
+    currentQueryKey,
+    page,
+    pageSize,
+    refreshTick,
+  ]);
+
+  useEffect(() => {
+    if (!api.getDailySummary) {
+      return;
+    }
+    const controller = new AbortController();
+    api
+      .getDailySummary(getShopLocalDateIso(), controller.signal)
+      .then((summary) => {
+        if (!controller.signal.aborted) {
+          setDailySummary(summary);
+        }
+      })
+      .catch(() => {
+        // Non-blocking: table and form still work if summary endpoint is unavailable.
+      });
+    return () => controller.abort();
+  }, [api, refreshTick]);
 
   const isLoading = queryState === null || queryState.key !== currentQueryKey;
   const items = useMemo(() => queryState?.items ?? [], [queryState]);
@@ -188,6 +245,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
     setAppliedFrom(fromInput.trim());
     setAppliedTo(toInput.trim());
     setAppliedCategory(categoryInput.trim());
+    setAppliedRelatedTo(relatedToInput);
     setPage(0);
   };
 
@@ -195,25 +253,39 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
     setFromInput('');
     setToInput('');
     setCategoryInput('');
+    setRelatedToInput('');
     setAppliedFrom('');
     setAppliedTo('');
     setAppliedCategory('');
+    setAppliedRelatedTo('');
     setFilterValidationError(null);
     setPage(0);
   };
 
-  const handleOpenCreate = () => {
+  const handleOpenCreate = (presetCategory = '', presetRelatedToType: ExpenseRelatedToType = 'SHOP') => {
     setStatusMessage(null);
-    setModalState({ open: true, mode: 'create', expense: null });
+    setModalState({
+      open: true,
+      mode: 'create',
+      expense: null,
+      presetCategory,
+      presetRelatedToType,
+    });
   };
 
   const handleOpenEdit = (expense: Expense) => {
     setStatusMessage(null);
-    setModalState({ open: true, mode: 'edit', expense });
+    setModalState({
+      open: true,
+      mode: 'edit',
+      expense,
+      presetCategory: '',
+      presetRelatedToType: expense.relatedToType ?? 'SHOP',
+    });
   };
 
   const handleModalSaved = (savedExpense: Expense, savedMode: 'create' | 'edit') => {
-    setModalState({ open: false, mode: 'create', expense: null });
+    setModalState((prev) => ({ ...prev, open: false, expense: null }));
     setStatusMessage(
       savedMode === 'create'
         ? `Recorded expense: ${savedExpense.category} (${formatInrDisplay(savedExpense.amount)}) on ${savedExpense.expenseDate}.`
@@ -222,7 +294,17 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
     setRefreshTick((tick) => tick + 1);
   };
 
-  const hasActiveFilters = Boolean(appliedFrom || appliedTo || appliedCategory);
+  const formatRelatedDisplay = (item: Expense): string => {
+    const typeLabel = EXPENSE_RELATED_TO_LABELS[item.relatedToType ?? 'SHOP'];
+    if (item.relatedPartyName) {
+      return `${typeLabel} — ${item.relatedPartyName}`;
+    }
+    return typeLabel;
+  };
+
+  const hasActiveFilters = Boolean(
+    appliedFrom || appliedTo || appliedCategory || appliedRelatedTo,
+  );
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const rangeStart = totalItems === 0 ? 0 : page * pageSize + 1;
   const rangeEnd = Math.min(totalItems, page * pageSize + items.length);
@@ -235,18 +317,80 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
             Operating Expenses
           </h1>
           <p className="products-header__subtitle">
-            Record day-to-day shop operating expenses such as rent, utilities, transport, and
-            alteration costs. Vendor merchandise purchases belong under{' '}
-            <Link to="/purchases/receive">Purchases / Stock Receiving</Link>.
+            Record daily shop expenses like staff tea/snacks, customer refreshments, water,
+            transport, rent, and utilities. Vendor merchandise purchases belong under{' '}
+            <Link to="/inventory/receive">Inventory / Stock Receiving</Link>.
           </p>
         </div>
 
         <div className="products-header__actions">
-          <button type="button" className="btn-primary" onClick={handleOpenCreate}>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => handleOpenCreate()}
+          >
             Add Expense
           </button>
         </div>
       </div>
+
+      <section className="surface-card" aria-label="Quick daily expense shortcuts">
+        <div className="staff-inline-panel-header">
+          <div>
+            <h2>Quick Daily Expense</h2>
+            <p className="products-header__subtitle">
+              One-click presets for daily tea, snacks, and customer hospitality.
+            </p>
+          </div>
+          <div className="products-header__actions">
+            {DAILY_EXPENSE_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                className="btn-secondary"
+                onClick={() => handleOpenCreate(preset.category, preset.relatedToType)}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {dailySummary ? (
+        <div className="staff-metrics-grid" aria-label="Today's expense summary">
+          <div className="staff-metric-card">
+            <span className="staff-metric-card__label">Today’s Total ({dailySummary.date})</span>
+            <span className="staff-metric-card__value">
+              {formatInrDisplay(dailySummary.totalAmount)}
+            </span>
+            <span className="staff-metric-card__hint">
+              {dailySummary.entryCount} {dailySummary.entryCount === 1 ? 'entry' : 'entries'} today
+            </span>
+          </div>
+          <div className="staff-metric-card">
+            <span className="staff-metric-card__label">Staff Daily (Tea / Snacks)</span>
+            <span className="staff-metric-card__value">
+              {formatInrDisplay(dailySummary.staffAmount)}
+            </span>
+            <span className="staff-metric-card__hint">Staff-related today</span>
+          </div>
+          <div className="staff-metric-card">
+            <span className="staff-metric-card__label">Customer Hospitality</span>
+            <span className="staff-metric-card__value">
+              {formatInrDisplay(dailySummary.customerAmount)}
+            </span>
+            <span className="staff-metric-card__hint">Customer-related today</span>
+          </div>
+          <div className="staff-metric-card">
+            <span className="staff-metric-card__label">Shop &amp; General</span>
+            <span className="staff-metric-card__value">
+              {formatInrDisplay(dailySummary.shopAmount)}
+            </span>
+            <span className="staff-metric-card__hint">General shop today</span>
+          </div>
+        </div>
+      ) : null}
 
       {statusMessage ? (
         <div className="alert-banner alert-banner--info" role="status">
@@ -302,7 +446,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
                 className="catalog-input"
                 value={categoryInput}
                 onChange={(event) => setCategoryInput(event.target.value)}
-                placeholder="e.g. Rent"
+                placeholder="e.g. Staff Tea & Snacks"
                 enterKeyHint="search"
               />
               <datalist id={categoryListId}>
@@ -312,11 +456,30 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
               </datalist>
             </div>
 
+            <div className="catalog-filter-field">
+              <label htmlFor={relatedToFilterId} className="catalog-label">
+                Related To
+              </label>
+              <select
+                id={relatedToFilterId}
+                className="catalog-select"
+                value={relatedToInput}
+                onChange={(event) =>
+                  setRelatedToInput(event.target.value as ExpenseRelatedToType | '')
+                }
+              >
+                <option value="">All</option>
+                <option value="SHOP">Shop</option>
+                <option value="STAFF">Staff</option>
+                <option value="CUSTOMER">Customer</option>
+              </select>
+            </div>
+
             <div className="catalog-filter-actions">
               <button type="submit" className="btn-primary">
                 Apply Filters
               </button>
-              {hasActiveFilters || fromInput || toInput || categoryInput ? (
+              {hasActiveFilters || fromInput || toInput || categoryInput || relatedToInput ? (
                 <button type="button" className="btn-secondary" onClick={handleResetFilters}>
                   Reset Filters
                 </button>
@@ -405,7 +568,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
             ) : (
               <>
                 <p>No operating expenses recorded yet.</p>
-                <button type="button" className="btn-primary" onClick={handleOpenCreate}>
+                <button type="button" className="btn-primary" onClick={() => handleOpenCreate()}>
                   Add Expense
                 </button>
               </>
@@ -424,6 +587,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
                   <tr>
                     <th scope="col">Date</th>
                     <th scope="col">Category</th>
+                    <th scope="col">Related To</th>
                     <th scope="col" className="cell-num">
                       Amount
                     </th>
@@ -437,6 +601,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
                     <tr key={item.expenseId}>
                       <th scope="row">{item.expenseDate}</th>
                       <td data-label="Category">{item.category}</td>
+                      <td data-label="Related To">{formatRelatedDisplay(item)}</td>
                       <td className="cell-num" data-label="Amount">
                         {formatInrDisplay(item.amount)}
                       </td>
@@ -490,10 +655,12 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
 
       {modalState.open ? (
         <ExpenseFormModal
-          key={`${modalState.mode}:${modalState.expense?.expenseId ?? 'new'}`}
+          key={`${modalState.mode}:${modalState.expense?.expenseId ?? 'new'}:${modalState.presetCategory}:${modalState.presetRelatedToType}`}
           open={modalState.open}
           mode={modalState.mode}
           expense={modalState.expense}
+          presetCategory={modalState.presetCategory}
+          presetRelatedToType={modalState.presetRelatedToType}
           api={api}
           categorySuggestions={knownCategories}
           onClose={() => setModalState((prev) => ({ ...prev, open: false }))}

@@ -1,0 +1,247 @@
+@layer components {
+  .staff-shell {
+    display: grid;
+    gap: 1.25rem;
+  }
+
+  .staff-breadcrumb {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.9375rem;
+    color: var(--text-secondary);
+  }
+
+  .staff-breadcrumb a {
+    font-weight: 600;
+    text-decoration: none;
+  }
+
+  .staff-breadcrumb a:hover {
+    text-decoration: underline;
+  }
+
+  .staff-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+    gap: 0.875rem;
+  }
+
+  .staff-metric-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 0.95rem 1.1rem;
+    display: grid;
+    gap: 0.25rem;
+    box-shadow: var(--shadow-sm);
+  }
+
+  .staff-metric-card__label {
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-secondary);
+  }
+
+  .staff-metric-card__value {
+    font-size: 1.25rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-primary);
+  }
+
+  .staff-metric-card__hint {
+    font-size: 0.8125rem;
+    color: var(--text-secondary);
+  }
+
+  /* Accessible single-row scrollable tablist per Modern Web Guidance */
+  .staff-tablist {
+    display: flex;
+    overflow-x: auto;
+    gap: 0.25rem;
+    border-block-end: 1px solid var(--border-subtle);
+    scroll-snap-type: inline proximity;
+  }
+
+  .staff-tab {
+    position: relative;
+    flex: none;
+    scroll-snap-align: start;
+    background: transparent;
+    border: 0;
+    padding: 0.75rem 1.1rem;
+    min-block-size: 2.875rem;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .staff-tab:hover {
+    color: var(--text-primary);
+  }
+
+  .staff-tab[aria-selected='true'] {
+    color: var(--accent-soft-text);
+  }
+
+  /* Shape/border indicator via pseudo-element so it works in forced-colors mode without layout shift */
+  .staff-tab[aria-selected='true']::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 3px solid var(--accent);
+  }
+
+  .staff-tabpanel-card {
+    padding: 1.25rem;
+    display: grid;
+    gap: 1rem;
+  }
+
+  .staff-detail-grid {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 1rem 1.25rem;
+  }
+
+  .staff-detail-item {
+    display: grid;
+    gap: 0.2rem;
+    padding: 0.75rem 0.875rem;
+    border-radius: var(--radius-sm);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .staff-detail-item dt {
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-secondary);
+  }
+
+  .staff-detail-item dd {
+    margin: 0;
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow-wrap: break-word;
+  }
+
+  .staff-detail-item--wide {
+    grid-column: 1 / -1;
+  }
+
+  .staff-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+    gap: 0.875rem 1rem;
+  }
+
+  .staff-checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-block-size: 2.5rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .staff-checkbox-row input[type='checkbox'] {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    accent-color: var(--accent);
+  }
+
+  .staff-password-row {
+    display: flex;
+    gap: 0.5rem;
+    align-items: stretch;
+  }
+
+  .staff-password-row .catalog-input {
+    flex: 1 1 auto;
+  }
+
+  .staff-role-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.8125rem;
+    font-weight: 700;
+    border: 1px solid var(--border-control);
+    background-color: var(--bg-subtle);
+    color: var(--text-primary);
+    white-space: nowrap;
+  }
+
+  .staff-role-pill--owner {
+    background-color: var(--accent-soft);
+    color: var(--accent-soft-text);
+    border-color: var(--accent);
+  }
+
+  .staff-role-pill--worker {
+    background-color: var(--success-bg);
+    color: var(--success-text);
+    border-color: var(--success-border);
+  }
+
+  .staff-leave-status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.2rem 0.6rem;
+    border-radius: var(--radius-pill);
+    font-size: 0.8125rem;
+    font-weight: 700;
+    border: 1px solid var(--border-control);
+    white-space: nowrap;
+  }
+
+  .staff-leave-status-pill--approved {
+    background-color: var(--success-bg);
+    color: var(--success-text);
+    border-color: var(--success-border);
+  }
+
+  .staff-leave-status-pill--pending {
+    background-color: var(--warning-bg);
+    color: var(--warning-text);
+    border-color: var(--warning-border);
+  }
+
+  .staff-leave-status-pill--rejected {
+    background-color: var(--danger-bg);
+    color: var(--danger-text);
+    border-color: var(--danger-border);
+  }
+
+  .staff-inline-panel-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+  }
+
+  .staff-table-wrapper {
+    overflow: auto;
+    max-inline-size: 100%;
+    max-block-size: min(36rem, 75dvh);
+    container-type: inline-size;
+  }
+
+  @media (pointer: coarse) {
+    .staff-tab {
+      min-block-size: 3.125rem;
+    }
+  }
+}

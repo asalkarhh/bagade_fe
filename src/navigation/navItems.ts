@@ -37,11 +37,11 @@ export const APP_MODULES: readonly AppNavItem[] = [
     id: 'purchases',
     label: 'Purchases',
     path: '/purchases',
-    roles: ['OWNER', 'WORKER'],
+    roles: ['OWNER'],
     summary:
       'Vendor records, purchase orders, and remainder cancellations.',
     plannedEndpoints: ['/api/v1/vendors', '/api/v1/purchase-orders'],
-    accessNote: 'Operational module — accessible to Owner and Worker',
+    accessNote: 'Owner-only module',
   },
   {
     id: 'inventory',
@@ -103,6 +103,16 @@ export const APP_MODULES: readonly AppNavItem[] = [
     summary:
       'Minimum stock targets and purchase replenishment recommendations.',
     plannedEndpoints: ['/api/v1/purchase-planning', '/api/v1/purchase-targets/{skuId}'],
+    accessNote: 'Owner-only module',
+  },
+  {
+    id: 'staff',
+    label: 'Staff',
+    path: '/staff',
+    roles: ['OWNER'],
+    summary:
+      'Manage shop employees, leave records, payment history, and billing & stock login accounts.',
+    plannedEndpoints: ['/api/v1/staff/employees', '/api/v1/staff/users'],
     accessNote: 'Owner-only module',
   },
 ] as const;

@@ -9,7 +9,7 @@ import { SessionProvider } from '../auth/SessionContext.tsx';
 import { getShopLocalDateIso } from '../utils/shopDate.ts';
 import { ExpensesPage } from './ExpensesPage.tsx';
 import type { ExpensesApi } from './expensesApi.ts';
-import type { Expense } from './types.ts';
+import type { CreateExpenseInput, Expense } from './types.ts';
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -332,6 +332,16 @@ describe('FE07 Operating Expenses Management', () => {
       if (url === '/api/v1/auth/session') {
         return jsonResponse({ userId: 'worker-uuid', name: 'Counter Staff', role: 'WORKER' });
       }
+      if (url === '/api/v1/expenses/summary' || url.startsWith('/api/v1/expenses/summary?')) {
+        return jsonResponse({
+          date: '2026-12-11',
+          totalAmount: '0.00',
+          shopAmount: '0.00',
+          staffAmount: '0.00',
+          customerAmount: '0.00',
+          entryCount: 0,
+        });
+      }
       if (url.startsWith('/api/v1/expenses')) {
         return jsonResponse({ items: [], page: 0, size: 25, total: 0 });
       }
@@ -348,5 +358,72 @@ describe('FE07 Operating Expenses Management', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Operating Expenses' })).toBeInTheDocument();
+  });
+
+  it('supports quick daily tea presets for staff and customer expenses with daily summary', async () => {
+    const user = userEvent.setup();
+    const expenses: Expense[] = [];
+    const getDailySummary = vi.fn(async () => ({
+      date: '2026-12-11',
+      totalAmount: expenses.length > 0 ? '80.00' : '0.00',
+      shopAmount: '0.00',
+      staffAmount: expenses.length > 0 ? '80.00' : '0.00',
+      customerAmount: '0.00',
+      entryCount: expenses.length,
+    }));
+    const createExpense = vi.fn(async (input: CreateExpenseInput): Promise<Expense> => {
+      const created: Expense = {
+        expenseId: 'exp-tea-1',
+        expenseDate: input.expenseDate,
+        category: input.category,
+        amount: input.amount,
+        paymentMode: input.paymentMode,
+        notes: input.notes ?? null,
+        relatedToType: input.relatedToType ?? 'SHOP',
+        relatedPartyName: input.relatedPartyName ?? null,
+        version: 0,
+      };
+      expenses.unshift(created);
+      return created;
+    });
+
+    const api = makeMockExpensesApi({
+      getDailySummary,
+      listExpenses: vi.fn(async () => ({
+        items: [...expenses],
+        page: 0,
+        size: 25,
+        total: expenses.length,
+      })),
+      createExpense,
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/expenses']}>
+        <Routes>
+          <Route path="/expenses" element={<ExpensesPage api={api} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole('button', { name: '+ Staff Tea & Snacks' }));
+
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText('Category')).toHaveValue('Staff Tea & Snacks');
+    expect(within(dialog).getByRole('radio', { name: 'Staff' })).toBeChecked();
+
+    await user.type(within(dialog).getByLabelText('Staff Name / Group (optional)'), 'Ramesh');
+    await user.type(within(dialog).getByLabelText('Amount (INR)'), '80');
+    await user.click(within(dialog).getByRole('button', { name: 'Save Expense' }));
+
+    expect(createExpense).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: 'Staff Tea & Snacks',
+        amount: '80.00',
+        relatedToType: 'STAFF',
+        relatedPartyName: 'Ramesh',
+      }),
+    );
+    expect(await screen.findByText('Staff — Ramesh')).toBeInTheDocument();
   });
 });

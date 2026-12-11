@@ -3,6 +3,7 @@ import type { PagedResponse } from '../catalog/types.ts';
 import type {
   CreateExpenseInput,
   Expense,
+  ExpenseDailySummary,
   ExpenseSearchParams,
   UpdateExpenseInput,
 } from './types.ts';
@@ -20,6 +21,7 @@ export interface ExpensesApi {
     params: ExpenseSearchParams,
     signal?: AbortSignal,
   ): Promise<PagedResponse<Expense>>;
+  getDailySummary?(date?: string, signal?: AbortSignal): Promise<ExpenseDailySummary>;
   createExpense(input: CreateExpenseInput): Promise<Expense>;
   updateExpense(expenseId: string, input: UpdateExpenseInput): Promise<Expense>;
 }
@@ -33,12 +35,14 @@ export function createExpensesApi(client: ApiClient = apiClient): ExpensesApi {
       const trimmedFrom = params.from?.trim();
       const trimmedTo = params.to?.trim();
       const trimmedCategory = params.category?.trim();
+      const relatedToType = params.relatedToType || undefined;
 
       return client.get<PagedResponse<Expense>>('/expenses', {
         query: {
           from: trimmedFrom || undefined,
           to: trimmedTo || undefined,
           category: trimmedCategory || undefined,
+          relatedToType,
           page: params.page,
           size: params.size,
         },
@@ -46,8 +50,18 @@ export function createExpensesApi(client: ApiClient = apiClient): ExpensesApi {
       });
     },
 
+    async getDailySummary(date?: string, signal?: AbortSignal): Promise<ExpenseDailySummary> {
+      return client.get<ExpenseDailySummary>('/expenses/summary', {
+        query: {
+          date: date?.trim() || undefined,
+        },
+        signal,
+      });
+    },
+
     async createExpense(input: CreateExpenseInput): Promise<Expense> {
       const normalizedNotes = normalizeOptionalNotes(input.notes);
+      const normalizedPartyName = normalizeOptionalNotes(input.relatedPartyName);
       const body: Record<string, unknown> = {
         expenseDate: input.expenseDate.trim(),
         category: input.category.trim(),
@@ -56,6 +70,18 @@ export function createExpensesApi(client: ApiClient = apiClient): ExpensesApi {
       };
       if (normalizedNotes !== null) {
         body.notes = normalizedNotes;
+      }
+      if (input.relatedToType && input.relatedToType !== 'SHOP') {
+        body.relatedToType = input.relatedToType;
+      }
+      if (normalizedPartyName !== null) {
+        body.relatedPartyName = normalizedPartyName;
+      }
+      if (input.employeeId) {
+        body.employeeId = input.employeeId;
+      }
+      if (input.customerId) {
+        body.customerId = input.customerId;
       }
       return client.post<Expense>('/expenses', body);
     },
@@ -79,6 +105,19 @@ export function createExpensesApi(client: ApiClient = apiClient): ExpensesApi {
       if (input.notes !== undefined) {
         // Send empty string to clear existing notes on PATCH because backend treats null as omitted.
         body.notes = input.notes === null ? '' : input.notes.trim();
+      }
+      if (input.relatedToType !== undefined) {
+        body.relatedToType = input.relatedToType;
+      }
+      if (input.relatedPartyName !== undefined) {
+        body.relatedPartyName =
+          input.relatedPartyName === null ? '' : input.relatedPartyName.trim();
+      }
+      if (input.employeeId) {
+        body.employeeId = input.employeeId;
+      }
+      if (input.customerId) {
+        body.customerId = input.customerId;
       }
 
       return client.patch<Expense>(

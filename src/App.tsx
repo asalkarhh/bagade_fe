@@ -30,6 +30,10 @@ import { StockAgeingReportPage } from './reports/StockAgeingReportPage.tsx';
 import { CollectionsReportPage } from './reports/CollectionsReportPage.tsx';
 import { StockAuditReportPage } from './reports/StockAuditReportPage.tsx';
 import { PurchasePlanningPage } from './planning/PurchasePlanningPage.tsx';
+import { StaffLayout } from './staff/StaffLayout.tsx';
+import { EmployeesPage } from './staff/EmployeesPage.tsx';
+import { EmployeeDetailPage } from './staff/EmployeeDetailPage.tsx';
+import { StaffAccountsPage } from './staff/StaffAccountsPage.tsx';
 
 export function AppRoutes() {
   const placeholderModules = APP_MODULES.filter(
@@ -46,8 +50,10 @@ export function AppRoutes() {
     (module) =>
       module.roles.length === 1 &&
       module.roles[0] === 'OWNER' &&
+      module.id !== 'purchases' &&
       module.id !== 'reports' &&
-      module.id !== 'what-to-buy',
+      module.id !== 'what-to-buy' &&
+      module.id !== 'staff',
   );
 
   return (
@@ -68,16 +74,19 @@ export function AppRoutes() {
 
           <Route path="/products" element={<ProductsPage />} />
 
-          <Route path="/purchases" element={<PurchasesLayout />}>
-            <Route index element={<PurchaseOrdersPage />} />
-            <Route path="vendors" element={<VendorsPage />} />
-            <Route path="new" element={<CreatePurchaseOrderPage />} />
-            <Route path="receive" element={<ReceiveStockPage />} />
-            <Route path=":poId" element={<PurchaseOrderDetailPage />} />
-            <Route path=":poId/receive" element={<ReceiveStockPage />} />
+          <Route element={<RequireRole allowedRoles={['OWNER']} moduleName="Purchases" />}>
+            <Route path="/purchases" element={<PurchasesLayout />}>
+              <Route index element={<PurchaseOrdersPage />} />
+              <Route path="vendors" element={<VendorsPage />} />
+              <Route path="new" element={<CreatePurchaseOrderPage />} />
+              <Route path="receive" element={<ReceiveStockPage />} />
+              <Route path=":poId" element={<PurchaseOrderDetailPage />} />
+              <Route path=":poId/receive" element={<ReceiveStockPage />} />
+            </Route>
           </Route>
 
           <Route path="/inventory" element={<InventoryPage />} />
+          <Route path="/inventory/receive" element={<ReceiveStockPage />} />
           <Route path="/inventory/receipts/:receiptId" element={<StockReceiptDetailPage />} />
           <Route path="/inventory/stock-counts" element={<StockCountsLandingPage />} />
           <Route path="/inventory/stock-counts/:countId" element={<StockCountDetailPage />} />
@@ -97,6 +106,14 @@ export function AppRoutes() {
 
           <Route element={<RequireRole allowedRoles={['OWNER']} moduleName="What to Buy" />}>
             <Route path="/what-to-buy" element={<PurchasePlanningPage />} />
+          </Route>
+
+          <Route element={<RequireRole allowedRoles={['OWNER']} moduleName="Staff" />}>
+            <Route path="/staff" element={<StaffLayout />}>
+              <Route index element={<EmployeesPage />} />
+              <Route path="employees/:employeeId" element={<EmployeeDetailPage />} />
+              <Route path="accounts" element={<StaffAccountsPage />} />
+            </Route>
           </Route>
 
           {placeholderModules.map((module) => (

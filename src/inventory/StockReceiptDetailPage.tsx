@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { isAbortError, isApiClientError } from '../api/errors.ts';
+import { useOptionalSession } from '../auth/useSession.ts';
 import { getPoStatusDisplay } from '../purchasing/statusLabels.ts';
 import { formatInrDisplay } from '../utils/inrPrice.ts';
 import { TagPrintPreviewModal, type TagPrintMode } from './components/TagPrintPreviewModal.tsx';
@@ -23,6 +24,8 @@ interface ReceiptState {
 export function StockReceiptDetailPage({ api = inventoryApi }: StockReceiptDetailPageProps) {
   const { receiptId = '' } = useParams<{ receiptId: string }>();
   const captionId = useId();
+  const sessionCtx = useOptionalSession();
+  const isOwnerOrUnknown = !sessionCtx?.session || sessionCtx.session.role === 'OWNER';
 
   const [refreshTick, setRefreshTick] = useState(0);
   const [receiptState, setReceiptState] = useState<ReceiptState | null>(null);
@@ -145,7 +148,7 @@ export function StockReceiptDetailPage({ api = inventoryApi }: StockReceiptDetai
         <div className="products-header__title-group">
           <p>
             <Link to="/inventory">← View Inventory</Link>
-            {receipt.poId && receipt.poNumber ? (
+            {isOwnerOrUnknown && receipt.poId && receipt.poNumber ? (
               <>
                 {' · '}
                 <Link to={`/purchases/${receipt.poId}`}>Back to {receipt.poNumber}</Link>
@@ -162,10 +165,11 @@ export function StockReceiptDetailPage({ api = inventoryApi }: StockReceiptDetai
         </div>
 
         <div className="products-header__actions">
-          <Link to="/purchases/receive" className="btn-secondary">
+          <Link to="/inventory/receive" className="btn-secondary">
             Direct Receipt
           </Link>
-          {receipt.poId &&
+          {isOwnerOrUnknown &&
+          receipt.poId &&
           receipt.poTotalOpenQuantity !== null &&
           receipt.poTotalOpenQuantity > 0 ? (
             <Link to={`/purchases/${receipt.poId}/receive`} className="btn-primary">

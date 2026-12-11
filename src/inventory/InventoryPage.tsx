@@ -219,7 +219,7 @@ export function InventoryPage({ api = inventoryApi, catalog = catalogApi }: Inve
           <Link to="/inventory/stock-counts" className="btn-secondary">
             Start Stock Count
           </Link>
-          <Link to="/purchases/receive" className="btn-primary">
+          <Link to="/inventory/receive" className="btn-primary">
             Direct Receipt
           </Link>
         </div>
@@ -410,7 +410,7 @@ export function InventoryPage({ api = inventoryApi, catalog = catalogApi }: Inve
             ) : (
               <>
                 <p>No SKUs in catalog yet. Receive stock or add products first.</p>
-                <Link to="/purchases/receive" className="btn-primary">
+                <Link to="/inventory/receive" className="btn-primary">
                   Record direct stock receipt
                 </Link>
               </>

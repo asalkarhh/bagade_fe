@@ -887,7 +887,7 @@ describe('FE04 Stock Receiving, Barcodes, Tag Printing, and Inventory', () => {
     });
   });
 
-  it('grants WORKER role access to /inventory and /purchases/receive routes through AppRoutes', async () => {
+  it('grants WORKER role access to /inventory and /inventory/receive routes through AppRoutes', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/api/v1/auth/session') {
@@ -917,7 +917,7 @@ describe('FE04 Stock Receiving, Barcodes, Tag Printing, and Inventory', () => {
     expect(await screen.findByRole('heading', { name: 'Inventory' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Direct Receipt' })).toHaveAttribute(
       'href',
-      '/purchases/receive',
+      '/inventory/receive',
     );
   });
 });

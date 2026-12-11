@@ -200,12 +200,13 @@ describe('App authentication, routing, and role-based navigation', () => {
     const nav = screen.getByRole('navigation', { name: 'Primary' });
     expect(nav).toHaveTextContent('Billing');
     expect(nav).toHaveTextContent('Products');
-    expect(nav).toHaveTextContent('Purchases');
     expect(nav).toHaveTextContent('Inventory');
     expect(nav).toHaveTextContent('Customers');
     expect(nav).toHaveTextContent('Expenses');
+    expect(nav).not.toHaveTextContent('Purchases');
     expect(nav).not.toHaveTextContent('Reports');
     expect(nav).not.toHaveTextContent('What to Buy');
+    expect(nav).not.toHaveTextContent('Staff');
   });
 
   it('shows Access Denied when an authenticated WORKER opens an owner route directly', async () => {
@@ -220,7 +221,18 @@ describe('App authentication, routing, and role-based navigation', () => {
     expect(within(screen.getByRole('banner')).getByText('Counter Staff')).toBeInTheDocument();
   });
 
-  it('restores OWNER session on refresh, displays all 8 modules, supports retryable logout failure, and allows fresh login afterwards', async () => {
+  it('shows Access Denied when an authenticated WORKER opens /purchases directly', async () => {
+    const { client } = createTestHarness({
+      session: { userId: 'worker-uuid', name: 'Counter Staff', role: 'WORKER' },
+    });
+
+    renderAppAt('/purchases', client);
+
+    expect(await screen.findByRole('heading', { name: 'Access denied' })).toBeInTheDocument();
+    expect(screen.getByText(/Purchases is restricted to accounts with the OWNER role/i)).toBeInTheDocument();
+  });
+
+  it('restores OWNER session on refresh, displays all 9 modules, supports retryable logout failure, and allows fresh login afterwards', async () => {
     const user = userEvent.setup();
     const { client } = createTestHarness({
       session: { userId: 'owner-uuid', name: 'Shop Owner', role: 'OWNER' },
@@ -231,8 +243,10 @@ describe('App authentication, routing, and role-based navigation', () => {
 
     expect(await screen.findByRole('heading', { name: 'Reports' })).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Primary' });
+    expect(nav).toHaveTextContent('Purchases');
     expect(nav).toHaveTextContent('Reports');
     expect(nav).toHaveTextContent('What to Buy');
+    expect(nav).toHaveTextContent('Staff');
 
     // First logout fails due to simulated network issue -> keeps session and offers retry
     await user.click(screen.getByRole('button', { name: 'Sign out' }));

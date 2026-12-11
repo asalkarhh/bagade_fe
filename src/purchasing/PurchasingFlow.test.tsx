@@ -692,12 +692,17 @@ describe('FE03 Vendors and Purchase Orders UI', () => {
     ).toBeInTheDocument();
   });
 
-  it('allows WORKER role to access Purchases routes in the authenticated layout', async () => {
+  it('allows OWNER role to access Purchases routes and denies WORKER role', async () => {
+    let currentRole: 'OWNER' | 'WORKER' = 'OWNER';
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === '/api/v1/auth/session') {
         return new Response(
-          JSON.stringify({ userId: 'worker-1', name: 'Counter Staff', role: 'WORKER' }),
+          JSON.stringify({
+            userId: currentRole === 'OWNER' ? 'owner-1' : 'worker-1',
+            name: currentRole === 'OWNER' ? 'Shop Owner' : 'Counter Staff',
+            role: currentRole,
+          }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }
@@ -710,11 +715,11 @@ describe('FE03 Vendors and Purchase Orders UI', () => {
       return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
     });
 
-    const client = createApiClient({ fetchImpl: fetchMock as unknown as typeof fetch });
+    const ownerClient = createApiClient({ fetchImpl: fetchMock as unknown as typeof fetch });
 
-    render(
+    const { unmount } = render(
       <MemoryRouter initialEntries={['/purchases/vendors']}>
-        <SessionProvider client={client}>
+        <SessionProvider client={ownerClient}>
           <AppRoutes />
         </SessionProvider>
       </MemoryRouter>,
@@ -723,5 +728,21 @@ describe('FE03 Vendors and Purchase Orders UI', () => {
     expect(await screen.findByRole('heading', { name: 'Vendors' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Purchase Orders' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'New Purchase Order' })).toBeInTheDocument();
+    unmount();
+
+    currentRole = 'WORKER';
+    const workerClient = createApiClient({ fetchImpl: fetchMock as unknown as typeof fetch });
+    render(
+      <MemoryRouter initialEntries={['/purchases/vendors']}>
+        <SessionProvider client={workerClient}>
+          <AppRoutes />
+        </SessionProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Access denied' })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Purchases is restricted to accounts with the OWNER role/i),
+    ).toBeInTheDocument();
   });
 });

@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { isAbortError, isApiClientError } from '../api/errors.ts';
+import { useOptionalSession } from '../auth/useSession.ts';
 import { catalogApi, type CatalogApi } from '../catalog/catalogApi.ts';
 import type { SkuListItem } from '../catalog/types.ts';
 import { ModalDialog } from '../components/ModalDialog.tsx';
@@ -88,6 +89,8 @@ export function ReceiveStockPage({
   const { poId } = useParams<{ poId?: string }>();
   const isPoMode = Boolean(poId);
   const navigate = useNavigate();
+  const sessionCtx = useOptionalSession();
+  const isOwnerOrUnknown = !sessionCtx?.session || sessionCtx.session.role === 'OWNER';
 
   const vendorSearchId = useId();
   const vendorSelectId = useId();
@@ -1023,8 +1026,20 @@ export function ReceiveStockPage({
       <div className="products-header">
         <div className="products-header__title-group">
           <p>
-            <Link to={currentPo ? `/purchases/${currentPo.poId}` : '/purchases'}>
-              {currentPo ? `← Back to ${currentPo.poNumber}` : '← Back to Purchase Orders'}
+            <Link
+              to={
+                currentPo
+                  ? `/purchases/${currentPo.poId}`
+                  : isOwnerOrUnknown
+                    ? '/purchases'
+                    : '/inventory'
+              }
+            >
+              {currentPo
+                ? `← Back to ${currentPo.poNumber}`
+                : isOwnerOrUnknown
+                  ? '← Back to Purchase Orders'
+                  : '← Back to Inventory'}
             </Link>
           </p>
           <h1 id="main-content" tabIndex={-1}>
@@ -1166,13 +1181,15 @@ export function ReceiveStockPage({
                 <label htmlFor={vendorSelectId} className="catalog-label">
                   Vendor <span className="form-required" aria-hidden="true">*</span>
                 </label>
-                <button
-                  type="button"
-                  className="catalog-inline-link"
-                  onClick={() => setIsVendorModalOpen(true)}
-                >
-                  + New vendor
-                </button>
+                {isOwnerOrUnknown ? (
+                  <button
+                    type="button"
+                    className="catalog-inline-link"
+                    onClick={() => setIsVendorModalOpen(true)}
+                  >
+                    + New vendor
+                  </button>
+                ) : null}
               </div>
 
               <div className="po-vendor-controls">
