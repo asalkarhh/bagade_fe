@@ -609,7 +609,7 @@
   .billing-checkbox-label input[type='checkbox'] {
     inline-size: 1.125rem;
     block-size: 1.125rem;
-    accent-color: var(--accent-primary, #2563eb);
+    accent-color: var(--accent);
     cursor: pointer;
   }
 

@@ -1,86 +1,60 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  --in-oklab: ;
 
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
 
-  --bg-canvas: #f5f6f3;
+  --bg-canvas: #f4f7fc;
   --bg-surface: #ffffff;
-  --bg-subtle: #eef0eb;
-  --bg-nav-active: #e0e7ff;
+  --bg-subtle: #eff6ff;
+  --bg-nav-active: #dbeafe;
 
-  --text-primary: #111827;
+  --text-primary: #0f172a;
   --text-secondary: #475569;
   --text-inverse: #ffffff;
 
-  --border-subtle: #cbd5e1;
-  --border-control: #64748b;
+  --border-subtle: #dbe4f0;
+  --border-control: #6c7f99;
 
-  --accent: #1e40af;
+  --accent: #2563eb;
   --accent-hover: #1d4ed8;
-  --accent-soft: #dbeafe;
-  --accent-soft-text: #1e3a8a;
+  --accent-secondary: #0369a1;
+  --accent-gradient: linear-gradient(135deg, #2563eb, #4f46e5);
+  --accent-stripe: linear-gradient(90deg, #0ea5e9, #2563eb, #6366f1);
+  --accent-soft: #e0f2fe;
+  --accent-soft-text: #0c4a6e;
 
-  --focus-ring: #0b57d0;
+  --focus-ring: #0284c7;
 
-  --danger-text: #991b1b;
+  --danger-text: #b91c1c;
   --danger-bg: #fef2f2;
-  --danger-border: #dc2626;
+  --danger-border: #ef4444;
 
-  --warning-text: #92400e;
+  --warning-text: #b45309;
   --warning-bg: #fffbeb;
-  --warning-border: #d97706;
+  --warning-border: #f59e0b;
 
-  --success-text: #166534;
-  --success-bg: #f0fdf4;
-  --success-border: #16a34a;
+  --success-text: #15803d;
+  --success-bg: #ecfdf5;
+  --success-border: #10b981;
 
   --radius-sm: 0.375rem;
   --radius-md: 0.625rem;
   --radius-lg: 0.875rem;
   --radius-pill: 9999px;
 
-  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
-  --shadow-md: 0 8px 24px rgb(15 23 42 / 0.1);
+  --shadow-sm: 0 1px 3px rgb(15 23 42 / 0.05), 0 1px 2px rgb(37 99 235 / 0.04);
+  --shadow-md: 0 10px 28px rgb(15 23 42 / 0.08), 0 4px 12px rgb(37 99 235 / 0.06);
 
   --container-max: 76rem;
 }
 
-@media (prefers-color-scheme: dark) {
+@supports (background: linear-gradient(in oklab, white, black)) {
   :root {
-    --bg-canvas: #0f141b;
-    --bg-surface: #171e29;
-    --bg-subtle: #202938;
-    --bg-nav-active: #1e3a8a;
-
-    --text-primary: #f3f4f6;
-    --text-secondary: #cbd5e1;
-    --text-inverse: #ffffff;
-
-    --border-subtle: #334155;
-    --border-control: #94a3b8;
-
-    --accent: #2563eb;
-    --accent-hover: #3b82f6;
-    --accent-soft: #1e3a8a;
-    --accent-soft-text: #eff6ff;
-
-    --focus-ring: #93c5fd;
-
-    --danger-text: #fecaca;
-    --danger-bg: #3b1219;
-    --danger-border: #f87171;
-
-    --warning-text: #fde68a;
-    --warning-bg: #34230a;
-    --warning-border: #f59e0b;
-
-    --success-text: #bbf7d0;
-    --success-bg: #0e2c1c;
-    --success-border: #22c55e;
-
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.35);
-    --shadow-md: 0 10px 28px rgb(0 0 0 / 0.45);
+    --in-oklab: in oklab;
+    --accent-gradient: linear-gradient(135deg var(--in-oklab), #2563eb, #4f46e5);
+    --accent-stripe: linear-gradient(90deg var(--in-oklab), #0ea5e9, #2563eb, #6366f1);
   }
 }
 
@@ -96,6 +70,8 @@
     --border-subtle: ButtonBorder;
     --border-control: ButtonBorder;
     --accent: LinkText;
+    --accent-gradient: none;
+    --accent-stripe: none;
     --accent-soft: Canvas;
     --accent-soft-text: CanvasText;
     --focus-ring: Highlight;

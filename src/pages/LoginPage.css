@@ -29,7 +29,9 @@
     block-size: 2.5rem;
     border-radius: var(--radius-md);
     background-color: var(--accent);
+    background-image: var(--accent-gradient);
     color: var(--text-inverse);
+    box-shadow: 0 3px 10px rgb(37 99 235 / 0.24);
     display: grid;
     place-items: center;
     font-weight: 800;

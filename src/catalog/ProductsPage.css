@@ -186,7 +186,7 @@
     inline-size: 100%;
     border-collapse: separate;
     border-spacing: 0;
-    text-align: start;
+    text-align: center;
   }
 
   .catalog-table thead {
@@ -201,6 +201,7 @@
     padding: 0.75rem 1rem;
     border-block-end: 1px solid var(--border-subtle);
     vertical-align: middle;
+    text-align: center;
   }
 
   .catalog-table thead th {
@@ -209,14 +210,14 @@
     text-transform: uppercase;
     letter-spacing: 0.03em;
     color: var(--text-secondary);
-    text-align: start;
+    text-align: center;
     white-space: nowrap;
   }
 
   .catalog-table tbody th {
     font-weight: 600;
     color: var(--text-primary);
-    text-align: start;
+    text-align: center;
   }
 
   .catalog-table--centered thead th,
@@ -232,7 +233,7 @@
   }
 
   .catalog-table .cell-num {
-    text-align: end;
+    text-align: center;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
@@ -273,6 +274,7 @@
   .cell-actions__group {
     display: flex;
     flex-wrap: wrap;
+    justify-content: center;
     gap: 0.4rem;
   }
 
@@ -335,16 +337,20 @@
       overflow: hidden;
     }
 
-    .catalog-table tbody th {
+    .catalog-table tbody th,
+    .catalog-table--centered tbody th {
       position: sticky;
       inset-block-start: 0;
       z-index: 1;
       background-color: var(--bg-subtle);
       border-block-end: 1px solid var(--border-subtle);
       font-size: 1rem;
+      text-align: start;
     }
 
-    .catalog-table tbody td {
+    .catalog-table tbody td,
+    .catalog-table--centered tbody td,
+    .catalog-table--centered td.cell-num {
       display: flex;
       align-items: center;
       justify-content: space-between;

@@ -136,6 +136,8 @@
     padding: 0.5rem 0.75rem;
     border-block-end: 1px solid var(--border-subtle);
     font-size: 0.875rem;
+    text-align: center;
+    vertical-align: middle;
   }
 
   .inventory-batches-table thead th {
@@ -145,6 +147,7 @@
     text-transform: uppercase;
     letter-spacing: 0.03em;
     color: var(--text-secondary);
+    text-align: center;
   }
 
   .inventory-batches-table tbody tr:last-child td,

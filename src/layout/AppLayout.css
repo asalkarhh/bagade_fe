@@ -25,6 +25,14 @@
     box-shadow: var(--shadow-sm);
   }
 
+  .site-header::before {
+    content: '';
+    display: block;
+    block-size: 3px;
+    background-color: var(--accent);
+    background-image: var(--accent-stripe);
+  }
+
   .site-header.is-measuring .site-menu,
   .site-header.is-measuring .menu-button {
     transition: none !important;
@@ -64,7 +72,9 @@
     block-size: 2rem;
     border-radius: var(--radius-sm);
     background-color: var(--accent);
+    background-image: var(--accent-gradient);
     color: var(--text-inverse);
+    box-shadow: 0 2px 6px rgb(37 99 235 / 0.22);
     display: grid;
     place-items: center;
     font-weight: 800;
