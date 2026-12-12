@@ -36,6 +36,7 @@ export function createExpensesApi(client: ApiClient = apiClient): ExpensesApi {
       const trimmedTo = params.to?.trim();
       const trimmedCategory = params.category?.trim();
       const relatedToType = params.relatedToType || undefined;
+      const createdBy = params.createdBy?.trim() || undefined;
 
       return client.get<PagedResponse<Expense>>('/expenses', {
         query: {
@@ -43,6 +44,7 @@ export function createExpensesApi(client: ApiClient = apiClient): ExpensesApi {
           to: trimmedTo || undefined,
           category: trimmedCategory || undefined,
           relatedToType,
+          createdBy,
           page: params.page,
           size: params.size,
         },

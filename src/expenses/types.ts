@@ -1,3 +1,4 @@
+import type { UserRole } from '../auth/types.ts';
 import type { PaymentMode } from '../billing/types.ts';
 
 export type ExpenseRelatedToType = 'SHOP' | 'STAFF' | 'CUSTOMER';
@@ -68,6 +69,9 @@ export interface Expense {
   relatedPartyName?: string | null;
   employeeId?: string | null;
   customerId?: string | null;
+  createdByName?: string | null;
+  createdByUsername?: string | null;
+  createdByRole?: UserRole | null;
   version: number;
 }
 
@@ -85,6 +89,7 @@ export interface ExpenseSearchParams {
   to?: string;
   category?: string;
   relatedToType?: ExpenseRelatedToType | '';
+  createdBy?: string;
   page: number;
   size: number;
 }

@@ -426,4 +426,121 @@ describe('FE07 Operating Expenses Management', () => {
     );
     expect(await screen.findByText('Staff — Ramesh')).toBeInTheDocument();
   });
+
+  it('shows Added By column and user filter for OWNER login and hides them for WORKER login', async () => {
+    const user = userEvent.setup();
+    let currentRole: 'OWNER' | 'WORKER' = 'OWNER';
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/v1/auth/session') {
+        return jsonResponse({
+          userId: currentRole === 'OWNER' ? 'owner-uuid' : 'worker-uuid',
+          name: currentRole === 'OWNER' ? 'Shop Owner' : 'Counter Staff',
+          role: currentRole,
+        });
+      }
+      if (url === '/api/v1/staff/users') {
+        return jsonResponse([
+          {
+            userId: 'owner-uuid',
+            username: 'owner1',
+            displayName: 'Shop Owner',
+            role: 'OWNER',
+            active: true,
+            createdAt: '2026-12-01T00:00:00Z',
+            employeeId: null,
+            employeeName: null,
+          },
+          {
+            userId: 'worker-uuid',
+            username: 'worker1',
+            displayName: 'Counter Staff',
+            role: 'WORKER',
+            active: true,
+            createdAt: '2026-12-01T00:00:00Z',
+            employeeId: null,
+            employeeName: null,
+          },
+        ]);
+      }
+      if (url.startsWith('/api/v1/expenses/summary')) {
+        return jsonResponse({
+          date: '2026-12-12',
+          totalAmount: '80.00',
+          shopAmount: '0.00',
+          staffAmount: '80.00',
+          customerAmount: '0.00',
+          entryCount: 1,
+        });
+      }
+      if (url.startsWith('/api/v1/expenses')) {
+        return jsonResponse({
+          items: [
+            {
+              expenseId: 'exp-staff-1',
+              expenseDate: '2026-12-12',
+              category: 'Staff Tea & Snacks',
+              amount: '80.00',
+              paymentMode: 'CASH',
+              notes: 'Morning chai',
+              relatedToType: 'STAFF',
+              relatedPartyName: 'Ramesh',
+              createdByName: currentRole === 'OWNER' ? 'Counter Staff' : null,
+              createdByUsername: currentRole === 'OWNER' ? 'worker1' : null,
+              createdByRole: currentRole === 'OWNER' ? 'WORKER' : null,
+              version: 0,
+            },
+          ],
+          page: 0,
+          size: 25,
+          total: 1,
+        });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(fetchMock as unknown as typeof fetch);
+
+    try {
+      const ownerClient = createApiClient({ fetchImpl: fetchMock as unknown as typeof fetch });
+      const { unmount } = render(
+        <SessionProvider client={ownerClient}>
+          <MemoryRouter initialEntries={['/expenses']}>
+            <AppRoutes />
+          </MemoryRouter>
+        </SessionProvider>,
+      );
+
+      expect(await screen.findByText('Counter Staff (@worker1) · Staff')).toBeInTheDocument();
+      const addedBySelect = await screen.findByLabelText('Added By');
+      await user.selectOptions(addedBySelect, 'worker-uuid');
+      await user.click(screen.getByRole('button', { name: 'Apply Filters' }));
+
+      await waitFor(() => {
+        expect(
+          fetchMock.mock.calls.some(([req]) => String(req).includes('createdBy=worker-uuid')),
+        ).toBe(true);
+      });
+      unmount();
+
+      currentRole = 'WORKER';
+      const workerClient = createApiClient({ fetchImpl: fetchMock as unknown as typeof fetch });
+      render(
+        <SessionProvider client={workerClient}>
+          <MemoryRouter initialEntries={['/expenses']}>
+            <AppRoutes />
+          </MemoryRouter>
+        </SessionProvider>,
+      );
+
+      expect(await screen.findByText('Staff Tea & Snacks')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Added By')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Counter Staff \(@worker1\)/)).not.toBeInTheDocument();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

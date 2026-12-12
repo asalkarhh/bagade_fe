@@ -14,10 +14,6 @@ import {
   ExchangeConfirmationBanner,
 } from './components/BillExchangeWorkflow.tsx';
 import { BillPrintPreviewModal } from './components/BillPrintPreviewModal.tsx';
-import {
-  BillReturnWorkflow,
-  ReturnConfirmationBanner,
-} from './components/BillReturnWorkflow.tsx';
 import { CollectCreditPaymentWorkflow } from './components/CollectCreditPaymentWorkflow.tsx';
 import { getBillStatusDisplay } from './statusLabels.ts';
 import type {
@@ -26,7 +22,6 @@ import type {
   CollectBillPaymentResponse,
   EditBillResponse,
   ExchangeBillResponse,
-  ReturnBillResponse,
 } from './types.ts';
 import '../catalog/ProductsPage.css';
 import '../purchasing/Purchasing.css';
@@ -39,11 +34,10 @@ export interface BillDetailPageProps {
   catalog?: CatalogApi;
 }
 
-type ActiveWorkflowKind = 'edit' | 'return' | 'exchange' | 'cancel' | 'payment' | null;
+type ActiveWorkflowKind = 'edit' | 'exchange' | 'cancel' | 'payment' | null;
 
 type WorkflowConfirmationState =
   | { kind: 'edit'; message: string; result: EditBillResponse }
-  | { kind: 'return'; message: string; result: ReturnBillResponse }
   | { kind: 'exchange'; message: string; result: ExchangeBillResponse }
   | { kind: 'cancel'; message: string; result: CancelBillResponse }
   | { kind: 'payment'; message: string; result: CollectBillPaymentResponse };
@@ -194,7 +188,7 @@ export function BillDetailPage({
   const isCancelled = bill.status === 'CANCELLED';
 
   const canEdit = bill.status === 'ISSUED' || bill.status === 'PARTIALLY_RETURNED';
-  const canReturnOrExchange = !isCancelled && hasReturnableItems;
+  const canExchange = !isCancelled && hasReturnableItems && Boolean(bill.exchangeAllowed);
   const canCancel = !isCancelled;
   const canCollectPayment = !isCancelled && balanceDuePaise > 0;
 
@@ -236,7 +230,7 @@ export function BillDetailPage({
             {bill.billNumber}
           </h1>
           <p className="products-header__subtitle">
-            Revision {bill.currentRevisionNumber} · Version {bill.version} · Corrections, returns,
+            Revision {bill.currentRevisionNumber} · Version {bill.version} · Corrections,
             exchanges, credit collections, and 80 mm receipts.
           </p>
         </div>
@@ -334,25 +328,15 @@ export function BillDetailPage({
                 Edit Bill
               </button>
             ) : null}
-            {canReturnOrExchange ? (
-              <>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  aria-expanded={activeWorkflow === 'return'}
-                  onClick={() => openWorkflow(activeWorkflow === 'return' ? null : 'return')}
-                >
-                  Return Items
-                </button>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  aria-expanded={activeWorkflow === 'exchange'}
-                  onClick={() => openWorkflow(activeWorkflow === 'exchange' ? null : 'exchange')}
-                >
-                  Exchange Items
-                </button>
-              </>
+            {canExchange ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                aria-expanded={activeWorkflow === 'exchange'}
+                onClick={() => openWorkflow(activeWorkflow === 'exchange' ? null : 'exchange')}
+              >
+                Exchange Items
+              </button>
             ) : null}
             {canCancel ? (
               <button
@@ -365,12 +349,15 @@ export function BillDetailPage({
               </button>
             ) : null}
           </div>
+          {!isCancelled && hasReturnableItems && !bill.exchangeAllowed ? (
+            <p className="catalog-field-hint">
+              Exchange is not allowed for this bill (returns are disabled).
+            </p>
+          ) : null}
         </section>
       )}
 
-      {confirmation?.kind === 'return' ? (
-        <ReturnConfirmationBanner message={confirmation.message} result={confirmation.result} />
-      ) : confirmation?.kind === 'exchange' ? (
+      {confirmation?.kind === 'exchange' ? (
         <ExchangeConfirmationBanner message={confirmation.message} result={confirmation.result} />
       ) : confirmation ? (
         <div className="surface-card alert-banner--success" role="status">
@@ -397,22 +384,7 @@ export function BillDetailPage({
         />
       ) : null}
 
-      {activeWorkflow === 'return' && canReturnOrExchange ? (
-        <BillReturnWorkflow
-          bill={bill}
-          api={api}
-          onReloadBill={reloadBill}
-          onCancelWorkflow={() => setActiveWorkflow(null)}
-          onSuccess={({ message, result, stockChanged }) => {
-            setActiveWorkflow(null);
-            setSelectedRevisionOverride(null);
-            setConfirmation({ kind: 'return', message, result });
-            void refreshDependentCaches(stockChanged);
-          }}
-        />
-      ) : null}
-
-      {activeWorkflow === 'exchange' && canReturnOrExchange ? (
+      {activeWorkflow === 'exchange' && canExchange ? (
         <BillExchangeWorkflow
           bill={bill}
           billing={api}
@@ -514,6 +486,10 @@ export function BillDetailPage({
           <div>
             <dt>Balance due</dt>
             <dd>{formatInrDisplay(bill.balanceDue)}</dd>
+          </div>
+          <div>
+            <dt>Exchange policy</dt>
+            <dd>{bill.exchangeAllowed ? 'Allowed' : 'Not allowed'}</dd>
           </div>
         </dl>
       </section>

@@ -348,9 +348,30 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
         { mode: 'CASH', amount: '3000.00' },
         { mode: 'UPI', amount: '3880.00', reference: 'UPI-REF-88' },
       ],
+      exchangeAllowed: false,
     });
 
     expect(await screen.findByText('Bill issued: BILL-2026-0101')).toBeInTheDocument();
+    expect(screen.getByText(/Exchange Not allowed/i)).toBeInTheDocument();
+
+    // Start another bill and explicitly enable exchangeAllowed at billing time
+    await user.click(screen.getByRole('button', { name: 'New Bill' }));
+    const exchangeCheckbox = screen.getByRole('checkbox', { name: /Allow exchange for this bill/i });
+    expect(exchangeCheckbox).not.toBeChecked();
+    await user.click(exchangeCheckbox);
+    expect(exchangeCheckbox).toBeChecked();
+
+    await user.type(scanInput, '0089012345{enter}');
+    expect(await screen.findByText('Cotton Kurti')).toBeInTheDocument();
+    const cashFullBtn = screen.getByRole('button', { name: 'Cash (Full)' });
+    await waitFor(() => expect(cashFullBtn).toBeEnabled());
+    await user.click(cashFullBtn);
+    await user.click(screen.getByRole('button', { name: 'Complete Bill' }));
+
+    await waitFor(() => {
+      expect(createBill).toHaveBeenCalledTimes(2);
+    });
+    expect(createBill.mock.calls[1][0]).toMatchObject({ exchangeAllowed: true });
     expect(catalog.listSkus).toHaveBeenCalled();
     expect(inventory.listInventory).toHaveBeenCalled();
     expect(billing.listBills).toHaveBeenCalled();

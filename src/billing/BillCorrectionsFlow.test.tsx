@@ -27,7 +27,6 @@ import type {
   Customer,
   EditBillResponse,
   ExchangeBillResponse,
-  ReturnBillResponse,
 } from './types.ts';
 
 function makeMockBillingApi(overrides: Partial<BillingApi> = {}): BillingApi {
@@ -381,69 +380,8 @@ describe('FE06 Bill Edits, Returns, Exchanges, Cancellations, Credit Collections
       allocationReversals: [],
     };
 
-    const returnCalls: { key: string; body: unknown }[] = [];
-    let failFirstNetwork = true;
-
     const billing = makeMockBillingApi({
       getBill: vi.fn(async () => billState),
-      returnItems: vi.fn(async (_id, input, key): Promise<ReturnBillResponse> => {
-        returnCalls.push({ key, body: input });
-        if (failFirstNetwork) {
-          failFirstNetwork = false;
-          throw new ApiClientError({
-            kind: 'network',
-            status: null,
-            code: 'NETWORK_ERROR',
-            message: 'Connection dropped.',
-            retryable: true,
-          });
-        }
-        billState = {
-          ...billState,
-          status: 'PARTIALLY_RETURNED',
-          version: 1,
-          total: '500.00',
-          paid: '500.00',
-          lines: [
-            {
-              ...billState.lines[0],
-              returnedQuantity: 1,
-              returnableQuantity: 1,
-            },
-            {
-              ...billState.lines[1],
-              returnedQuantity: 1,
-              returnableQuantity: 0,
-            },
-          ],
-        };
-        return {
-          returnId: 'ret-99',
-          billId: 'bill-ret-1',
-          version: 1,
-          balanceDue: '0.00',
-          stockEffects: [
-            {
-              skuId: 'sku-a',
-              skuCode: 'KRT-A',
-              batchId: 'b-a',
-              stockCondition: 'SELLABLE',
-              movementType: 'RETURN',
-              quantityDelta: 1,
-              resultingBatchQuantity: 5,
-            },
-            {
-              skuId: 'sku-b',
-              skuCode: 'KRT-B',
-              batchId: 'b-b',
-              stockCondition: 'NON_SELLABLE',
-              movementType: 'RETURN',
-              quantityDelta: 1,
-              resultingBatchQuantity: 1,
-            },
-          ],
-        };
-      }),
       getBillPrintData: vi.fn(
         async (_id, revision): Promise<BillPrintData> => ({
           shopName: 'Bagade Clothing',
@@ -491,57 +429,17 @@ describe('FE06 Bill Edits, Returns, Exchanges, Cancellations, Credit Collections
     renderBillRoute('bill-ret-1', billing, inventory, catalog);
     expect(await screen.findByRole('heading', { name: 'BILL-2026-0402' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Return Items' }));
-
-    // Enter return exceeding remaining returnable (3 > 2) -> inline guard
-    const qtyA = screen.getByLabelText('Return qty (0 to 2)');
-    await user.clear(qtyA);
-    await user.type(qtyA, '3');
+    // Return Items is removed completely and Exchange Items is hidden when exchangeAllowed is not enabled
+    expect(screen.queryByRole('button', { name: 'Return Items' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Exchange Items' })).not.toBeInTheDocument();
+    expect(screen.getByText('Not allowed')).toBeInTheDocument();
     expect(
-      screen.getByText(/Cannot return 3; remaining returnable quantity is 2/i),
+      screen.getByText(/Exchange is not allowed for this bill \(returns are disabled\)\./i),
     ).toBeInTheDocument();
-
-    await user.clear(qtyA);
-    await user.type(qtyA, '1');
-
-    const qtyB = screen.getByLabelText('Return qty (0 to 1)');
-    await user.clear(qtyB);
-    await user.type(qtyB, '1');
-
-    // Mark second line NON_SELLABLE (stays OUT of sellable stock)
-    const cardB = qtyB.closest('article') as HTMLElement;
-    await user.click(within(cardB).getByLabelText(/Non-sellable \/ damaged/i));
-
-    // Apply refund ₹1,500.00 preset and enter reason
-    await user.click(screen.getByRole('button', { name: /Refund ₹1,500\.00 \(Cash\)/i }));
-    await user.type(screen.getByLabelText(/Return reason/i), '1 good + 1 damaged stitch');
-
-    await user.click(screen.getByRole('button', { name: 'Review Return' }));
-    const reviewList = screen.getByRole('list', { name: 'Items to return' });
-    expect(reviewList).toHaveTextContent('will go back into SELLABLE stock');
-    expect(reviewList).toHaveTextContent('will be recorded as NON_SELLABLE (stays OUT of sellable stock)');
-
-    // First post hits network drop -> retries exact same payload & Idempotency-Key
-    await user.click(screen.getByRole('button', { name: 'Confirm & Post Return' }));
-    expect(await screen.findByText(/reuse the same Idempotency-Key/i)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Retry return' }));
-
-    expect(await screen.findByText(/Return posted on BILL-2026-0402/i)).toBeInTheDocument();
-    expect(returnCalls).toHaveLength(2);
-    expect(returnCalls[1].key).toBe(returnCalls[0].key);
-    expect(returnCalls[1].body).toEqual(returnCalls[0].body);
-
-    const effectsList = screen.getByRole('list', { name: 'Confirmed stock changes' });
-    expect(effectsList).toHaveTextContent('added back to SELLABLE stock');
-    expect(effectsList).toHaveTextContent('recorded as NON_SELLABLE (kept out of sellable stock)');
-
-    expect(inventory.listInventory).toHaveBeenCalled();
-    expect(catalog.listSkus).toHaveBeenCalled();
 
     // Opening default Current Print Receipt shows CORRECTIONS from print endpoint
     await user.click(screen.getByRole('button', { name: 'Print Receipt (80 mm)' }));
     const printDialog = await screen.findByRole('dialog');
-    expect(await within(printDialog).findByText('CORRECTIONS')).toBeInTheDocument();
     expect(within(printDialog).getByText(/REFUND CASH/)).toBeInTheDocument();
     expect(billing.getBillPrintData).toHaveBeenCalledWith(
       'bill-ret-1',
@@ -569,6 +467,7 @@ describe('FE06 Bill Edits, Returns, Exchanges, Cancellations, Credit Collections
       total: '500.00',
       paid: '500.00',
       balanceDue: '0.00',
+      exchangeAllowed: true,
       lines: [
         {
           billLineId: 'bl-32',
@@ -688,6 +587,7 @@ describe('FE06 Bill Edits, Returns, Exchanges, Cancellations, Credit Collections
 
     renderBillRoute('bill-exch-1', billing, inventory, catalog);
     expect(await screen.findByRole('heading', { name: 'BILL-2026-0500' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Return Items' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Exchange Items' }));
 

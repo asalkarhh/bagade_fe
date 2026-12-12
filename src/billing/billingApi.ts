@@ -177,6 +177,9 @@ export function createBillingApi(client: ApiClient = apiClient): BillingApi {
       if (input.customerId) {
         body.customerId = input.customerId;
       }
+      if (input.exchangeAllowed !== undefined) {
+        body.exchangeAllowed = input.exchangeAllowed;
+      }
 
       return client.post<CreateBillResponse>('/bills', body, {
         headers: {

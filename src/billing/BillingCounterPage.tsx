@@ -114,6 +114,7 @@ export function BillingCounterPage({
   catalog = catalogApi,
 }: BillingCounterPageProps) {
   const customerErrorId = useId();
+  const exchangeAllowedId = useId();
   const nextCartLineIdRef = useRef(1);
   const nextPaymentRowIdRef = useRef(1);
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
@@ -124,6 +125,7 @@ export function BillingCounterPage({
 
   const [cartLines, setCartLines] = useState<CartLine[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [exchangeAllowed, setExchangeAllowed] = useState(false);
   const [paymentRows, setPaymentRows] = useState<PaymentDraftRow[]>([]);
 
   const [isLookingUpBarcode, setIsLookingUpBarcode] = useState(false);
@@ -732,6 +734,7 @@ export function BillingCounterPage({
       setCartLines([]);
       setPaymentRows([]);
       setSelectedCustomer(null);
+      setExchangeAllowed(false);
       setShowCheckoutValidation(false);
       setBarcodeLookupError(null);
       setNotFoundBarcode(null);
@@ -854,6 +857,7 @@ export function BillingCounterPage({
       expectedTotal: activePreview.total,
       ...(selectedCustomer ? { customerId: selectedCustomer.customerId } : {}),
       payments: preparedPayments,
+      exchangeAllowed,
     };
     const payloadKey = JSON.stringify(payload);
 
@@ -928,7 +932,8 @@ export function BillingCounterPage({
               <p className="catalog-field-hint">
                 Issued on {completedBill.issueDate} · Total {formatInrDisplay(completedBill.total)}{' '}
                 · Paid {formatInrDisplay(completedBill.paid)} · Balance due{' '}
-                {formatInrDisplay(completedBill.balanceDue)}
+                {formatInrDisplay(completedBill.balanceDue)} · Exchange{' '}
+                {completedBill.exchangeAllowed ? 'Allowed' : 'Not allowed'}
               </p>
             </div>
             <span
@@ -1034,6 +1039,7 @@ export function BillingCounterPage({
                     clearPendingAndErrors();
                     setCartLines([]);
                     setPaymentRows([]);
+                    setExchangeAllowed(false);
                   }}
                 >
                   Clear cart
@@ -1475,6 +1481,25 @@ export function BillingCounterPage({
                 ) : (
                   'Optional for fully paid bills; required for partial or full credit.'
                 )}
+              </p>
+            </div>
+
+            <div className="billing-exchange-toggle">
+              <label htmlFor={exchangeAllowedId} className="billing-checkbox-label">
+                <input
+                  id={exchangeAllowedId}
+                  type="checkbox"
+                  checked={exchangeAllowed}
+                  disabled={isSubmitting}
+                  onChange={(event) => {
+                    clearPendingAndErrors();
+                    setExchangeAllowed(event.target.checked);
+                  }}
+                />
+                <span>Allow exchange for this bill</span>
+              </label>
+              <p className="catalog-field-hint">
+                Returns are not allowed. Enable exchange only when approved for this bill.
               </p>
             </div>
 

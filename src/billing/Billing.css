@@ -435,6 +435,31 @@
     align-items: center;
   }
 
+  .billing-exchange-toggle {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.75rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background-color: var(--bg-subtle);
+  }
+
+  .billing-checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .billing-checkbox-label input[type='checkbox'] {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    accent-color: var(--accent-primary, #2563eb);
+    cursor: pointer;
+  }
+
   /* 80 mm Thermal Receipt Print View */
   .receipt-80mm-stage {
     padding: 1rem;

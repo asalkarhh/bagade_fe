@@ -149,6 +149,28 @@ describe('billingApi', () => {
       payments: [{ mode: 'UPI', amount: '1150.00', reference: 'UTR9988' }],
     });
 
+    await api.createBill(
+      {
+        lines: [{ skuId: 'sku-1', quantity: 1 }],
+        expectedTotal: '1150.00',
+        payments: [{ mode: 'CASH', amount: '1150.00' }],
+        exchangeAllowed: true,
+      },
+      'idem-bill-exch-1',
+    );
+    const createBillExchReq = requests.find(
+      (r) =>
+        r.url === '/api/v1/bills' &&
+        r.method === 'POST' &&
+        r.headers.get('Idempotency-Key') === 'idem-bill-exch-1',
+    );
+    expect(createBillExchReq?.body).toEqual({
+      lines: [{ skuId: 'sku-1', quantity: 1 }],
+      expectedTotal: '1150.00',
+      payments: [{ mode: 'CASH', amount: '1150.00' }],
+      exchangeAllowed: true,
+    });
+
     await api.listBills({
       billNumber: ' BILL-2026 ',
       from: '2026-11-01',

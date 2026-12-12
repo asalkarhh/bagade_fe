@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { isAbortError, isApiClientError } from '../api/errors.ts';
+import { useOptionalSession } from '../auth/useSession.ts';
+import { staffApi } from '../staff/staffApi.ts';
+import type { StaffUserAccount } from '../staff/types.ts';
 import { formatInrDisplay, formatPaiseToInr, parseInrToPaise } from '../utils/inrPrice.ts';
 import { getShopLocalDateIso } from '../utils/shopDate.ts';
 import { ExpenseFormModal } from './components/ExpenseFormModal.tsx';
@@ -30,11 +33,15 @@ interface ExpensesQueryState {
 }
 
 export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
+  const sessionCtx = useOptionalSession();
+  const isOwner = sessionCtx?.session?.role === 'OWNER';
+
   const fromDateId = useId();
   const toDateId = useId();
   const categoryFilterId = useId();
   const categoryListId = useId();
   const relatedToFilterId = useId();
+  const createdByFilterId = useId();
   const pageSizeId = useId();
   const tableHeadingId = useId();
 
@@ -42,12 +49,15 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
   const [toInput, setToInput] = useState('');
   const [categoryInput, setCategoryInput] = useState('');
   const [relatedToInput, setRelatedToInput] = useState<ExpenseRelatedToType | ''>('');
+  const [createdByInput, setCreatedByInput] = useState('');
 
   const [appliedFrom, setAppliedFrom] = useState('');
   const [appliedTo, setAppliedTo] = useState('');
   const [appliedCategory, setAppliedCategory] = useState('');
   const [appliedRelatedTo, setAppliedRelatedTo] = useState<ExpenseRelatedToType | ''>('');
+  const [appliedCreatedBy, setAppliedCreatedBy] = useState('');
   const [filterValidationError, setFilterValidationError] = useState<string | null>(null);
+  const [staffUsers, setStaffUsers] = useState<StaffUserAccount[]>([]);
 
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
@@ -84,10 +94,11 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
         to: appliedTo,
         category: appliedCategory,
         relatedToType: appliedRelatedTo,
+        createdBy: appliedCreatedBy,
         page,
         size: pageSize,
       }),
-    [appliedCategory, appliedFrom, appliedRelatedTo, appliedTo, page, pageSize],
+    [appliedCategory, appliedCreatedBy, appliedFrom, appliedRelatedTo, appliedTo, page, pageSize],
   );
 
   const fetchExpensesNow = useCallback(
@@ -99,6 +110,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
           to: appliedTo || undefined,
           category: appliedCategory || undefined,
           relatedToType: appliedRelatedTo || undefined,
+          createdBy: isOwner && appliedCreatedBy ? appliedCreatedBy : undefined,
           page,
           size: pageSize,
         },
@@ -120,10 +132,12 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
     [
       api,
       appliedCategory,
+      appliedCreatedBy,
       appliedFrom,
       appliedRelatedTo,
       appliedTo,
       currentQueryKey,
+      isOwner,
       page,
       pageSize,
     ],
@@ -141,6 +155,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
             to: appliedTo || undefined,
             category: appliedCategory || undefined,
             relatedToType: appliedRelatedTo || undefined,
+            createdBy: isOwner && appliedCreatedBy ? appliedCreatedBy : undefined,
             page,
             size: pageSize,
           },
@@ -180,14 +195,34 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
   }, [
     api,
     appliedCategory,
+    appliedCreatedBy,
     appliedFrom,
     appliedRelatedTo,
     appliedTo,
     currentQueryKey,
+    isOwner,
     page,
     pageSize,
     refreshTick,
   ]);
+
+  useEffect(() => {
+    if (!isOwner) {
+      return;
+    }
+    const controller = new AbortController();
+    staffApi
+      .listUsers(controller.signal)
+      .then((users) => {
+        if (!controller.signal.aborted) {
+          setStaffUsers(users);
+        }
+      })
+      .catch(() => {
+        // Optional filter dropdown; table column still displays creator from ExpenseResponse.
+      });
+    return () => controller.abort();
+  }, [isOwner]);
 
   useEffect(() => {
     if (!api.getDailySummary) {
@@ -246,6 +281,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
     setAppliedTo(toInput.trim());
     setAppliedCategory(categoryInput.trim());
     setAppliedRelatedTo(relatedToInput);
+    setAppliedCreatedBy(createdByInput);
     setPage(0);
   };
 
@@ -254,10 +290,12 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
     setToInput('');
     setCategoryInput('');
     setRelatedToInput('');
+    setCreatedByInput('');
     setAppliedFrom('');
     setAppliedTo('');
     setAppliedCategory('');
     setAppliedRelatedTo('');
+    setAppliedCreatedBy('');
     setFilterValidationError(null);
     setPage(0);
   };
@@ -303,7 +341,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
   };
 
   const hasActiveFilters = Boolean(
-    appliedFrom || appliedTo || appliedCategory || appliedRelatedTo,
+    appliedFrom || appliedTo || appliedCategory || appliedRelatedTo || appliedCreatedBy,
   );
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const rangeStart = totalItems === 0 ? 0 : page * pageSize + 1;
@@ -475,11 +513,37 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
               </select>
             </div>
 
+            {isOwner && staffUsers.length > 0 ? (
+              <div className="catalog-filter-field">
+                <label htmlFor={createdByFilterId} className="catalog-label">
+                  Added By
+                </label>
+                <select
+                  id={createdByFilterId}
+                  className="catalog-select"
+                  value={createdByInput}
+                  onChange={(event) => setCreatedByInput(event.target.value)}
+                >
+                  <option value="">All Users</option>
+                  {staffUsers.map((user) => (
+                    <option key={user.userId} value={user.userId}>
+                      {user.displayName} (@{user.username})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
             <div className="catalog-filter-actions">
               <button type="submit" className="btn-primary">
                 Apply Filters
               </button>
-              {hasActiveFilters || fromInput || toInput || categoryInput || relatedToInput ? (
+              {hasActiveFilters ||
+              fromInput ||
+              toInput ||
+              categoryInput ||
+              relatedToInput ||
+              createdByInput ? (
                 <button type="button" className="btn-secondary" onClick={handleResetFilters}>
                   Reset Filters
                 </button>
@@ -588,6 +652,7 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
                     <th scope="col">Date</th>
                     <th scope="col">Category</th>
                     <th scope="col">Related To</th>
+                    {isOwner ? <th scope="col">Added By</th> : null}
                     <th scope="col" className="cell-num">
                       Amount
                     </th>
@@ -602,6 +667,19 @@ export function ExpensesPage({ api = expensesApi }: ExpensesPageProps) {
                       <th scope="row">{item.expenseDate}</th>
                       <td data-label="Category">{item.category}</td>
                       <td data-label="Related To">{formatRelatedDisplay(item)}</td>
+                      {isOwner ? (
+                        <td data-label="Added By">
+                          {item.createdByName ? (
+                            <span>
+                              {item.createdByName}
+                              {item.createdByUsername ? ` (@${item.createdByUsername})` : ''}
+                              {item.createdByRole === 'WORKER' ? ' · Staff' : ''}
+                            </span>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      ) : null}
                       <td className="cell-num" data-label="Amount">
                         {formatInrDisplay(item.amount)}
                       </td>

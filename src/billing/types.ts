@@ -42,6 +42,7 @@ export interface CreateBillInput {
   expectedTotal: string;
   customerId?: string | null;
   payments: BillPaymentInput[];
+  exchangeAllowed?: boolean;
 }
 
 export interface BillAllocation {
@@ -64,6 +65,7 @@ export interface CreateBillResponse {
   total: string;
   paid: string;
   balanceDue: string;
+  exchangeAllowed?: boolean;
   allocations: BillAllocation[];
 }
 
@@ -101,6 +103,7 @@ export interface BillSummary {
   total: string;
   paid: string;
   balanceDue: string;
+  exchangeAllowed?: boolean;
 }
 
 export interface BillSearchParams {
@@ -194,6 +197,7 @@ export interface BillDetail {
   total: string;
   paid: string;
   balanceDue: string;
+  exchangeAllowed?: boolean;
   lines: BillLineDetail[];
   payments: PaymentEntry[];
   revisions: BillRevisionRef[];
