@@ -349,9 +349,21 @@ export function BillEditWorkflow({
     [draftLines, billLinesByLogicalId],
   );
 
+  const existingBillDiscountPaise = bill.billDiscount
+    ? (parseInrToPaise(bill.billDiscount) ?? 0)
+    : 0;
+  const existingExtraDiscountPaise = bill.extraDiscount
+    ? (parseInrToPaise(bill.extraDiscount) ?? 0)
+    : 0;
   const computedTotalPaise = useMemo(
-    () => lineValidations.reduce((sum, entry) => sum + entry.activeNetPaise, 0),
-    [lineValidations],
+    () =>
+      Math.max(
+        0,
+        lineValidations.reduce((sum, entry) => sum + entry.activeNetPaise, 0) -
+          existingBillDiscountPaise -
+          existingExtraDiscountPaise,
+      ),
+    [lineValidations, existingBillDiscountPaise, existingExtraDiscountPaise],
   );
   const authoritativeTotalPaise = serverTotalsOverride
     ? (parseInrToPaise(serverTotalsOverride.total) ?? computedTotalPaise)

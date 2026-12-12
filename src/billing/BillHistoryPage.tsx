@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { isAbortError, isApiClientError } from '../api/errors.ts';
 import { formatInrDisplay } from '../utils/inrPrice.ts';
 import { billingApi, type BillingApi } from './billingApi.ts';
+import { BillPaymentStatusModal } from './components/BillPaymentStatusModal.tsx';
 import { CustomerPickerModal } from './components/CustomerPickerModal.tsx';
 import { getBillStatusDisplay } from './statusLabels.ts';
 import type { BillSummary, Customer } from './types.ts';
@@ -46,6 +47,8 @@ export function BillHistoryPage({ api = billingApi }: BillHistoryPageProps) {
     };
   });
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
+  const [selectedStatusBill, setSelectedStatusBill] = useState<BillSummary | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -205,6 +208,16 @@ export function BillHistoryPage({ api = billingApi }: BillHistoryPageProps) {
           </Link>
         </div>
       </div>
+
+      {statusNotice ? (
+        <div className="alert-banner alert-banner--success" role="status">
+          <div className="alert-banner__content">
+            <p>
+              <strong>{statusNotice}</strong>
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       <section className="surface-card catalog-filters-card" aria-label="Bill history filters">
         <search>
@@ -399,9 +412,9 @@ export function BillHistoryPage({ api = billingApi }: BillHistoryPageProps) {
             aria-labelledby={tableCaptionId}
             className="catalog-table-wrapper"
           >
-            <table className="catalog-table">
+            <table className="catalog-table catalog-table--centered">
               <caption className="visually-hidden">
-                Issued bills with issue date, status, total, amount paid, and balance due
+                Issued bills with issue date, status, total, and balance due
               </caption>
               <thead>
                 <tr>
@@ -412,9 +425,6 @@ export function BillHistoryPage({ api = billingApi }: BillHistoryPageProps) {
                     Total
                   </th>
                   <th scope="col" className="cell-num">
-                    Paid
-                  </th>
-                  <th scope="col" className="cell-num">
                     Balance due
                   </th>
                   <th scope="col">Details</th>
@@ -422,7 +432,7 @@ export function BillHistoryPage({ api = billingApi }: BillHistoryPageProps) {
               </thead>
               <tbody>
                 {bills.map((bill) => {
-                  const statusDisplay = getBillStatusDisplay(bill.status);
+                  const statusDisplay = getBillStatusDisplay(bill.status, bill.balanceDue);
                   return (
                     <tr key={bill.billId}>
                       <th scope="row">
@@ -432,18 +442,31 @@ export function BillHistoryPage({ api = billingApi }: BillHistoryPageProps) {
                       </th>
                       <td data-label="Issue date">{bill.issueDate}</td>
                       <td data-label="Status">
-                        <span
-                          className={`bill-status-pill bill-status-pill--${statusDisplay.variant}`}
-                        >
-                          <span aria-hidden="true">{statusDisplay.symbol}</span>
-                          <span>{statusDisplay.label}</span>
-                        </span>
+                        {bill.status === 'CANCELLED' || bill.status === 'RETURNED' ? (
+                          <span
+                            className={`bill-status-pill bill-status-pill--${statusDisplay.variant}`}
+                          >
+                            <span aria-hidden="true">{statusDisplay.symbol}</span>
+                            <span>{statusDisplay.label}</span>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            className={`bill-status-pill bill-status-pill--${statusDisplay.variant} bill-status-pill--interactive`}
+                            aria-label={`Update payment or view history for ${bill.billNumber} (${statusDisplay.label})`}
+                            title="Click to update payment or view payment history"
+                            onClick={() => {
+                              setStatusNotice(null);
+                              setSelectedStatusBill(bill);
+                            }}
+                          >
+                            <span aria-hidden="true">{statusDisplay.symbol}</span>
+                            <span>{statusDisplay.label}</span>
+                          </button>
+                        )}
                       </td>
                       <td data-label="Total" className="cell-num">
                         {formatInrDisplay(bill.total)}
-                      </td>
-                      <td data-label="Paid" className="cell-num">
-                        {formatInrDisplay(bill.paid)}
                       </td>
                       <td data-label="Balance due" className="cell-num">
                         {formatInrDisplay(bill.balanceDue)}
@@ -495,6 +518,16 @@ export function BillHistoryPage({ api = billingApi }: BillHistoryPageProps) {
           setCustomerFilter(customer);
           syncCustomerSearchParam(customer);
           setPage(0);
+        }}
+      />
+
+      <BillPaymentStatusModal
+        billSummary={selectedStatusBill}
+        api={api}
+        onClose={() => setSelectedStatusBill(null)}
+        onBillUpdated={(message) => {
+          setStatusNotice(message);
+          setRefreshTick((prev) => prev + 1);
         }}
       />
     </div>

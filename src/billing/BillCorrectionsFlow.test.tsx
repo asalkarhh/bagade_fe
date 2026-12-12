@@ -47,6 +47,7 @@ function makeMockBillingApi(overrides: Partial<BillingApi> = {}): BillingApi {
     exchangeItems: vi.fn(),
     cancelBill: vi.fn(),
     collectPayment: vi.fn(),
+    applyExtraDiscount: vi.fn(),
     ...overrides,
   };
 }
@@ -865,6 +866,141 @@ describe('FE06 Bill Edits, Returns, Exchanges, Cancellations, Credit Collections
     expect(await screen.findByText(/Remaining balance due: ₹0\.00/i)).toBeInTheDocument();
     expect(inventory.listInventory).not.toHaveBeenCalled();
     expect(catalog.listSkus).not.toHaveBeenCalled();
+  });
+
+  it('applies post-bill extra discount both inside Record Payment and standalone Extra Discount action', async () => {
+    const user = userEvent.setup();
+
+    let billState: BillDetail = {
+      billId: 'bill-disc-1',
+      billNumber: 'BILL-2026-0800',
+      issueDate: '2026-12-12',
+      issuedAt: '2026-12-12T08:00:00Z',
+      status: 'ISSUED',
+      currentRevisionNumber: 1,
+      version: 0,
+      customerId: 'cust-rohan',
+      customerName: 'Rohan',
+      customerContact: '9876543210',
+      subtotal: '5000.00',
+      discountTotal: '250.00',
+      extraDiscount: '0.00',
+      total: '4750.00',
+      paid: '0.00',
+      balanceDue: '4750.00',
+      exchangeAllowed: false,
+      lines: [
+        {
+          billLineId: 'bl-d1',
+          logicalLineId: 'll-d1',
+          skuId: 'sku-d1',
+          skuCode: 'SAR-5K',
+          productName: 'Paithani Saree',
+          size: null,
+          quantity: 1,
+          returnedQuantity: 0,
+          returnableQuantity: 1,
+          unitSellingPrice: '5000.00',
+          discountAmount: '250.00',
+          lineTotal: '4750.00',
+          allocations: [],
+        },
+      ],
+      payments: [],
+      revisions: [],
+      events: [],
+      salesAdjustments: [],
+      allocationReversals: [],
+    };
+
+    const billing = makeMockBillingApi({
+      getBill: vi.fn(async () => billState),
+      collectPayment: vi.fn(async (_id, input): Promise<CollectBillPaymentResponse> => {
+        billState = {
+          ...billState,
+          version: 1,
+          discountTotal: '300.00',
+          extraDiscount: '50.00',
+          total: '4700.00',
+          paid: '4600.00',
+          balanceDue: '100.00',
+        };
+        return {
+          paymentId: 'pay-disc-1',
+          billId: 'bill-disc-1',
+          version: 1,
+          balanceDue: '100.00',
+          discountTotal: '300.00',
+          extraDiscount: input.extraDiscount ?? '50.00',
+          total: '4700.00',
+        };
+      }),
+      applyExtraDiscount: vi.fn(async () => {
+        billState = {
+          ...billState,
+          version: 2,
+          discountTotal: '400.00',
+          extraDiscount: '150.00',
+          total: '4600.00',
+          paid: '4600.00',
+          balanceDue: '0.00',
+        };
+        return {
+          eventId: 'ev-disc-2',
+          billId: 'bill-disc-1',
+          version: 2,
+          discountTotal: '400.00',
+          extraDiscount: '150.00',
+          total: '4600.00',
+          balanceDue: '0.00',
+        };
+      }),
+    });
+
+    renderBillRoute('bill-disc-1', billing);
+    expect(await screen.findByRole('heading', { name: 'BILL-2026-0800' })).toBeInTheDocument();
+
+    // 1. Collect ₹4,600.00 payment and apply ₹50.00 extra discount during Record Payment
+    await user.click(screen.getByRole('button', { name: /Record Payment/i }));
+    const payAmtInput = screen.getByLabelText(/Payment amount/i);
+    await user.clear(payAmtInput);
+    await user.type(payAmtInput, '4600.00');
+    await user.click(
+      screen.getByRole('checkbox', { name: /Customer paid less — apply extra discount/i }),
+    );
+    const partialDiscInput = screen.getByLabelText(/Extra discount amount/i);
+    await user.clear(partialDiscInput);
+    await user.type(partialDiscInput, '50.00');
+    await user.click(screen.getByRole('button', { name: 'Record Payment' }));
+
+    expect(billing.collectPayment).toHaveBeenCalledWith(
+      'bill-disc-1',
+      expect.objectContaining({
+        amount: '4600.00',
+        extraDiscount: '50.00',
+      }),
+      expect.any(String),
+    );
+    expect(await screen.findByText(/Remaining balance due: ₹100\.00/i)).toBeInTheDocument();
+
+    // 2. Waive remaining ₹100.00 via standalone Extra Discount button on BillDetailPage
+    await user.click(screen.getByRole('button', { name: 'Extra Discount' }));
+    await user.click(screen.getByRole('button', { name: /Waive full due/i }));
+    await user.type(screen.getByLabelText(/Discount note \/ reason/i), 'Settled at counter');
+    await user.click(screen.getByRole('button', { name: 'Apply Extra Discount' }));
+
+    expect(billing.applyExtraDiscount).toHaveBeenCalledWith(
+      'bill-disc-1',
+      {
+        expectedVersion: 1,
+        amount: '100.00',
+        reason: 'Settled at counter',
+      },
+      expect.any(String),
+    );
+    expect(
+      await screen.findByText(/Extra discount of ₹100\.00 applied on BILL-2026-0800/i),
+    ).toBeInTheDocument();
   });
 
   it('permits both WORKER and OWNER to access /customers via AppRoutes', async () => {

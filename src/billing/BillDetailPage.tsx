@@ -14,9 +14,11 @@ import {
   ExchangeConfirmationBanner,
 } from './components/BillExchangeWorkflow.tsx';
 import { BillPrintPreviewModal } from './components/BillPrintPreviewModal.tsx';
+import { BillExtraDiscountWorkflow } from './components/BillExtraDiscountWorkflow.tsx';
 import { CollectCreditPaymentWorkflow } from './components/CollectCreditPaymentWorkflow.tsx';
 import { getBillStatusDisplay } from './statusLabels.ts';
 import type {
+  ApplyExtraDiscountResponse,
   BillDetail,
   CancelBillResponse,
   CollectBillPaymentResponse,
@@ -34,13 +36,14 @@ export interface BillDetailPageProps {
   catalog?: CatalogApi;
 }
 
-type ActiveWorkflowKind = 'edit' | 'exchange' | 'cancel' | 'payment' | null;
+type ActiveWorkflowKind = 'edit' | 'exchange' | 'cancel' | 'payment' | 'discount' | null;
 
 type WorkflowConfirmationState =
   | { kind: 'edit'; message: string; result: EditBillResponse }
   | { kind: 'exchange'; message: string; result: ExchangeBillResponse }
   | { kind: 'cancel'; message: string; result: CancelBillResponse }
-  | { kind: 'payment'; message: string; result: CollectBillPaymentResponse };
+  | { kind: 'payment'; message: string; result: CollectBillPaymentResponse }
+  | { kind: 'discount'; message: string; result: ApplyExtraDiscountResponse };
 
 interface BillDetailState {
   billId: string;
@@ -179,7 +182,7 @@ export function BillDetailPage({
     );
   }
 
-  const statusDisplay = getBillStatusDisplay(bill.status);
+  const statusDisplay = getBillStatusDisplay(bill.status, bill.balanceDue);
   const selectedRevision =
     selectedRevisionOverride?.billId === bill.billId ? selectedRevisionOverride.revision : null;
 
@@ -191,6 +194,7 @@ export function BillDetailPage({
   const canExchange = !isCancelled && hasReturnableItems && Boolean(bill.exchangeAllowed);
   const canCancel = !isCancelled;
   const canCollectPayment = !isCancelled && balanceDuePaise > 0;
+  const canApplyExtraDiscount = !isCancelled && balanceDuePaise > 0;
 
   const handleDownloadPdf = async () => {
     if (isDownloadingPdf) {
@@ -318,6 +322,16 @@ export function BillDetailPage({
                 Record Payment ({formatInrDisplay(bill.balanceDue)} due)
               </button>
             ) : null}
+            {canApplyExtraDiscount ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                aria-expanded={activeWorkflow === 'discount'}
+                onClick={() => openWorkflow(activeWorkflow === 'discount' ? null : 'discount')}
+              >
+                Extra Discount
+              </button>
+            ) : null}
             {canEdit ? (
               <button
                 type="button"
@@ -430,6 +444,20 @@ export function BillDetailPage({
         />
       ) : null}
 
+      {activeWorkflow === 'discount' && canApplyExtraDiscount ? (
+        <BillExtraDiscountWorkflow
+          bill={bill}
+          api={api}
+          onReloadBill={reloadBill}
+          onCancelWorkflow={() => setActiveWorkflow(null)}
+          onSuccess={({ message, result, stockChanged }) => {
+            setActiveWorkflow(null);
+            setConfirmation({ kind: 'discount', message, result });
+            void refreshDependentCaches(stockChanged);
+          }}
+        />
+      ) : null}
+
       {pdfError ? (
         <div className="alert-banner alert-banner--error" role="alert">
           <div className="alert-banner__content">
@@ -475,6 +503,18 @@ export function BillDetailPage({
             <dt>Discount</dt>
             <dd>-{formatInrDisplay(bill.discountTotal)}</dd>
           </div>
+          {bill.billDiscount && (parseInrToPaise(bill.billDiscount) ?? 0) > 0 ? (
+            <div>
+              <dt>Bill discount</dt>
+              <dd>-{formatInrDisplay(bill.billDiscount)}</dd>
+            </div>
+          ) : null}
+          {bill.extraDiscount && (parseInrToPaise(bill.extraDiscount) ?? 0) > 0 ? (
+            <div>
+              <dt>Extra discount</dt>
+              <dd>-{formatInrDisplay(bill.extraDiscount)}</dd>
+            </div>
+          ) : null}
           <div>
             <dt>Total</dt>
             <dd>{formatInrDisplay(bill.total)}</dd>

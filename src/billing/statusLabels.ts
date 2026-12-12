@@ -1,3 +1,4 @@
+import { parseInrToPaise } from '../utils/inrPrice.ts';
 import type { BillStatus } from './types.ts';
 
 export interface BillStatusDisplay {
@@ -6,13 +7,24 @@ export interface BillStatusDisplay {
   variant: 'issued' | 'partial' | 'returned' | 'cancelled';
 }
 
-const BILL_STATUS_MAP: Record<BillStatus, BillStatusDisplay> = {
-  ISSUED: { label: 'Issued', symbol: '✓', variant: 'issued' },
-  PARTIALLY_RETURNED: { label: 'Partially returned', symbol: '◐', variant: 'partial' },
-  RETURNED: { label: 'Returned', symbol: '↺', variant: 'returned' },
-  CANCELLED: { label: 'Cancelled', symbol: '✕', variant: 'cancelled' },
-};
-
-export function getBillStatusDisplay(status: BillStatus): BillStatusDisplay {
-  return BILL_STATUS_MAP[status];
+export function getBillStatusDisplay(
+  status: BillStatus,
+  balanceDue?: string | null,
+): BillStatusDisplay {
+  if (status === 'CANCELLED') {
+    return { label: 'Cancelled', symbol: '✕', variant: 'cancelled' };
+  }
+  if (status === 'RETURNED') {
+    return { label: 'Returned', symbol: '↺', variant: 'returned' };
+  }
+  if (balanceDue !== undefined && balanceDue !== null) {
+    const duePaise = parseInrToPaise(balanceDue) ?? 0;
+    if (duePaise > 0) {
+      return { label: 'Pending', symbol: '◔', variant: 'partial' };
+    }
+    return { label: 'Paid', symbol: '✓', variant: 'issued' };
+  }
+  return status === 'PARTIALLY_RETURNED'
+    ? { label: 'Pending', symbol: '◔', variant: 'partial' }
+    : { label: 'Paid', symbol: '✓', variant: 'issued' };
 }

@@ -43,6 +43,8 @@ export interface CreateBillInput {
   customerId?: string | null;
   payments: BillPaymentInput[];
   exchangeAllowed?: boolean;
+  billDiscount?: string | null;
+  extraDiscount?: string | null;
 }
 
 export interface BillAllocation {
@@ -62,6 +64,8 @@ export interface CreateBillResponse {
   status: BillStatus;
   subtotal: string;
   discountTotal: string;
+  billDiscount?: string;
+  extraDiscount?: string;
   total: string;
   paid: string;
   balanceDue: string;
@@ -91,6 +95,8 @@ export interface BillPreviewResponse {
   lines: BillPreviewLine[];
   subtotal: string;
   discountTotal: string;
+  billDiscount?: string;
+  extraDiscount?: string;
   total: string;
   canCheckout: boolean;
 }
@@ -104,6 +110,8 @@ export interface BillSummary {
   paid: string;
   balanceDue: string;
   exchangeAllowed?: boolean;
+  billDiscount?: string;
+  extraDiscount?: string;
 }
 
 export interface BillSearchParams {
@@ -194,6 +202,8 @@ export interface BillDetail {
   customerContact: string | null;
   subtotal: string;
   discountTotal: string;
+  billDiscount?: string;
+  extraDiscount?: string;
   total: string;
   paid: string;
   balanceDue: string;
@@ -246,6 +256,8 @@ export interface BillPrintData {
   lines: BillPrintLine[];
   subtotal: string;
   discountTotal: string;
+  billDiscount?: string;
+  extraDiscount?: string;
   total: string;
   paid: string;
   balanceDue: string;
@@ -352,11 +364,32 @@ export interface CollectBillPaymentInput {
   mode: PaymentMode;
   amount: string;
   reference?: string | null;
+  extraDiscount?: string | null;
+  extraDiscountReason?: string | null;
 }
 
 export interface CollectBillPaymentResponse {
   paymentId: string;
   billId: string;
   version: number;
+  balanceDue: string;
+  discountTotal?: string;
+  extraDiscount?: string;
+  total?: string;
+}
+
+export interface ApplyExtraDiscountInput {
+  expectedVersion: number;
+  amount: string;
+  reason?: string | null;
+}
+
+export interface ApplyExtraDiscountResponse {
+  eventId: string;
+  billId: string;
+  version: number;
+  discountTotal: string;
+  extraDiscount: string;
+  total: string;
   balanceDue: string;
 }

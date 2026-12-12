@@ -152,9 +152,11 @@ describe('billingApi', () => {
     await api.createBill(
       {
         lines: [{ skuId: 'sku-1', quantity: 1 }],
-        expectedTotal: '1150.00',
-        payments: [{ mode: 'CASH', amount: '1150.00' }],
+        expectedTotal: '1000.00',
+        payments: [{ mode: 'CASH', amount: '1000.00' }],
         exchangeAllowed: true,
+        billDiscount: '100.00',
+        extraDiscount: '50.00',
       },
       'idem-bill-exch-1',
     );
@@ -166,9 +168,11 @@ describe('billingApi', () => {
     );
     expect(createBillExchReq?.body).toEqual({
       lines: [{ skuId: 'sku-1', quantity: 1 }],
-      expectedTotal: '1150.00',
-      payments: [{ mode: 'CASH', amount: '1150.00' }],
+      expectedTotal: '1000.00',
+      payments: [{ mode: 'CASH', amount: '1000.00' }],
       exchangeAllowed: true,
+      billDiscount: '100.00',
+      extraDiscount: '50.00',
     });
 
     await api.listBills({
@@ -260,6 +264,23 @@ describe('billingApi', () => {
             billId: 'bill-1',
             version: 5,
             balanceDue: '200.00',
+            discountTotal: '50.00',
+            extraDiscount: '50.00',
+            total: '950.00',
+          },
+          201,
+        );
+      }
+      if (url === '/api/v1/bills/bill-1/discounts') {
+        return jsonResponse(
+          {
+            eventId: 'disc-1',
+            billId: 'bill-1',
+            version: 6,
+            discountTotal: '150.00',
+            extraDiscount: '150.00',
+            total: '850.00',
+            balanceDue: '0.00',
           },
           201,
         );
@@ -357,7 +378,14 @@ describe('billingApi', () => {
 
     await api.collectPayment(
       'bill-1',
-      { expectedVersion: 4, mode: 'UPI', amount: '300.00', reference: '   ' },
+      {
+        expectedVersion: 4,
+        mode: 'UPI',
+        amount: '300.00',
+        reference: '   ',
+        extraDiscount: '50.00',
+        extraDiscountReason: 'Settled less',
+      },
       'idem-pay-1',
     );
     expect(requests[4].headers.get('Idempotency-Key')).toBe('idem-pay-1');
@@ -365,6 +393,20 @@ describe('billingApi', () => {
       expectedVersion: 4,
       mode: 'UPI',
       amount: '300.00',
+      extraDiscount: '50.00',
+      extraDiscountReason: 'Settled less',
+    });
+
+    await api.applyExtraDiscount(
+      'bill-1',
+      { expectedVersion: 5, amount: '100.00', reason: 'Waived balance' },
+      'idem-disc-1',
+    );
+    expect(requests[5].headers.get('Idempotency-Key')).toBe('idem-disc-1');
+    expect(requests[5].body).toEqual({
+      expectedVersion: 5,
+      amount: '100.00',
+      reason: 'Waived balance',
     });
   });
 });

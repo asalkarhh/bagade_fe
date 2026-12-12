@@ -221,7 +221,9 @@
 
   .catalog-table--centered thead th,
   .catalog-table--centered tbody th,
-  .catalog-table--centered tbody td {
+  .catalog-table--centered tbody td,
+  .catalog-table--centered th.cell-num,
+  .catalog-table--centered td.cell-num {
     text-align: center;
   }
 

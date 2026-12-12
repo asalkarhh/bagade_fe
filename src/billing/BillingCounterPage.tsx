@@ -5,7 +5,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type FocusEvent,
   type FormEvent,
+  type KeyboardEvent,
 } from 'react';
 import { Link } from 'react-router-dom';
 import { isAbortError, isApiClientError } from '../api/errors.ts';
@@ -25,8 +27,10 @@ import {
 import { billingApi, type BillingApi } from './billingApi.ts';
 import {
   computeCartSummary,
+  computeDiscountPaiseFromBps,
   findMergeableCartLineIndex,
   generateBillIdempotencyKey,
+  parseDiscountPercentBps,
   parsePositiveWholeQuantity,
   parseTotalsSnapshot,
   validateCartLine,
@@ -75,8 +79,16 @@ interface BatchSelectionModalState {
     productName: string;
     size: string | null;
     defaultSellingPrice: string;
+    quantity?: number;
   };
   target: BatchSelectionTarget;
+}
+
+interface StagedQueueItem {
+  selectedSku: SkuListItem;
+  sizeOptions: SkuListItem[];
+  quantityRaw: string;
+  error: string | null;
 }
 
 interface PendingBillSubmit {
@@ -115,10 +127,18 @@ export function BillingCounterPage({
 }: BillingCounterPageProps) {
   const customerErrorId = useId();
   const exchangeAllowedId = useId();
+  const billDiscountId = useId();
+  const billDiscountErrorId = useId();
+  const extraDiscountId = useId();
+  const extraDiscountErrorId = useId();
+  const queueQtyId = useId();
+  const queueSizeId = useId();
   const nextCartLineIdRef = useRef(1);
   const nextPaymentRowIdRef = useRef(1);
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
   const barcodeSectionRef = useRef<HTMLDivElement | null>(null);
+  const queueQtyInputRef = useRef<HTMLInputElement | null>(null);
+  const searchSeqRef = useRef(0);
   const pendingScanFocusRef = useRef(false);
   const previewSeqRef = useRef(0);
   const submittingRef = useRef(false);
@@ -126,6 +146,8 @@ export function BillingCounterPage({
   const [cartLines, setCartLines] = useState<CartLine[]>([]);
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [exchangeAllowed, setExchangeAllowed] = useState(false);
+  const [billDiscountRaw, setBillDiscountRaw] = useState('');
+  const [extraDiscountRaw, setExtraDiscountRaw] = useState('');
   const [paymentRows, setPaymentRows] = useState<PaymentDraftRow[]>([]);
 
   const [isLookingUpBarcode, setIsLookingUpBarcode] = useState(false);
@@ -140,6 +162,16 @@ export function BillingCounterPage({
 
   const [isSkuPickerOpen, setIsSkuPickerOpen] = useState(false);
   const [skuPickerInitialQuery, setSkuPickerInitialQuery] = useState('');
+  const [searchOrBarcodeQuery, setSearchOrBarcodeQuery] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false);
+  const [highlightedSearchIndex, setHighlightedSearchIndex] = useState(-1);
+  const [searchResultState, setSearchResultState] = useState<{
+    key: string;
+    items: SkuListItem[];
+    error: string | null;
+  } | null>(null);
+  const [stagedQueue, setStagedQueue] = useState<StagedQueueItem | null>(null);
   const [batchModalState, setBatchModalState] = useState<BatchSelectionModalState | null>(null);
   const [isCustomerModalOpen, setIsCustomerModalOpen] = useState(false);
 
@@ -223,7 +255,9 @@ export function BillingCounterPage({
       internalBarcode: string | null;
       batchLockedByTag: boolean;
       availableBatches: EligibleBatch[];
+      quantity?: number;
     }) => {
+      const addQty = Math.max(1, item.quantity ?? 1);
       setCompletedBill(null);
       setCompletedPdfError(null);
       clearPendingAndErrors();
@@ -244,7 +278,7 @@ export function BillingCounterPage({
             const currentQty = parsePositiveWholeQuantity(line.quantityRaw) ?? 0;
             return {
               ...line,
-              quantityRaw: String(currentQty + 1),
+              quantityRaw: String(currentQty + addQty),
               availableBatches:
                 item.availableBatches.length > 0 ? item.availableBatches : line.availableBatches,
             };
@@ -266,7 +300,7 @@ export function BillingCounterPage({
             internalBarcode: item.internalBarcode,
             batchLockedByTag: item.batchLockedByTag,
             availableBatches: item.availableBatches,
-            quantityRaw: '1',
+            quantityRaw: String(addQty),
             discountRaw: '',
             priceOverrideRaw: item.defaultSellingPrice,
           },
@@ -276,8 +310,88 @@ export function BillingCounterPage({
     [clearPendingAndErrors],
   );
 
+  useEffect(() => {
+    const trimmed = searchOrBarcodeQuery.trim();
+    if (trimmed === debouncedSearchQuery) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(trimmed);
+      setHighlightedSearchIndex(-1);
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [searchOrBarcodeQuery, debouncedSearchQuery]);
+
+  const inlineSearchKey = useMemo(
+    () => (isSearchDropdownOpen ? JSON.stringify({ q: debouncedSearchQuery }) : ''),
+    [isSearchDropdownOpen, debouncedSearchQuery],
+  );
+
+  useEffect(() => {
+    if (!isSearchDropdownOpen) {
+      return;
+    }
+    const controller = new AbortController();
+    const seq = ++searchSeqRef.current;
+
+    Promise.resolve(
+      catalog.listSkus(
+        {
+          q: debouncedSearchQuery || undefined,
+          status: 'ACTIVE',
+          page: 0,
+          size: 10,
+        },
+        controller.signal,
+      ),
+    )
+      .then((res) => {
+        if (seq !== searchSeqRef.current || controller.signal.aborted) {
+          return;
+        }
+        setSearchResultState({
+          key: inlineSearchKey,
+          items: res.items,
+          error: null,
+        });
+      })
+      .catch((error: unknown) => {
+        if (
+          isAbortError(error) ||
+          controller.signal.aborted ||
+          seq !== searchSeqRef.current
+        ) {
+          return;
+        }
+        setSearchResultState({
+          key: inlineSearchKey,
+          items: [],
+          error: isApiClientError(error) ? error.message : 'Unable to search products.',
+        });
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [catalog, debouncedSearchQuery, inlineSearchKey, isSearchDropdownOpen]);
+
+  const isSearchingProducts =
+    isSearchDropdownOpen && searchResultState?.key !== inlineSearchKey;
+  const inlineSearchResults =
+    isSearchDropdownOpen && searchResultState?.key === inlineSearchKey
+      ? searchResultState.items
+      : [];
+  const inlineSearchError =
+    isSearchDropdownOpen && searchResultState?.key === inlineSearchKey
+      ? searchResultState.error
+      : null;
+
   const handleLookupBarcode = useCallback(
     async (rawCode: string): Promise<boolean> => {
+      setIsSearchDropdownOpen(false);
+      setHighlightedSearchIndex(-1);
       setBarcodeLookupError(null);
       setNotFoundBarcode(null);
       setIsLookingUpBarcode(true);
@@ -373,8 +487,8 @@ export function BillingCounterPage({
     setIsSkuPickerOpen(true);
   };
 
-  const handleSelectSkuFromPicker = useCallback(
-    async (sku: SkuListItem) => {
+  const addSkuToCartWithQuantity = useCallback(
+    async (sku: SkuListItem, quantity: number) => {
       setIsSkuPickerOpen(false);
       setBarcodeLookupError(null);
       setNotFoundBarcode(null);
@@ -416,6 +530,7 @@ export function BillingCounterPage({
             productName: sku.productName,
             size: sku.size,
             defaultSellingPrice: sku.defaultSellingPrice,
+            quantity,
           },
           target: {
             productName: sku.productName,
@@ -439,11 +554,130 @@ export function BillingCounterPage({
         internalBarcode: null,
         batchLockedByTag: false,
         availableBatches: sellableBatches,
+        quantity,
       });
       requestFocusReturnToScan();
     },
     [addOrMergeCartItem, inventory, requestFocusReturnToScan],
   );
+
+  const handleSelectSkuFromPicker = useCallback(
+    async (sku: SkuListItem) => {
+      await addSkuToCartWithQuantity(sku, 1);
+    },
+    [addSkuToCartWithQuantity],
+  );
+
+  const handleStageProductFromSearch = useCallback(
+    (sku: SkuListItem) => {
+      setIsSearchDropdownOpen(false);
+      setHighlightedSearchIndex(-1);
+      setSearchOrBarcodeQuery('');
+      setBarcodeLookupError(null);
+      setNotFoundBarcode(null);
+      setClearBarcodeErrorSignal((prev) => prev + 1);
+      setStagedQueue({
+        selectedSku: sku,
+        sizeOptions: [sku],
+        quantityRaw: '1',
+        error: null,
+      });
+
+      if (sku.productId) {
+        void Promise.resolve(
+          catalog.listSkus({
+            q: sku.productName,
+            status: 'ACTIVE',
+            page: 0,
+            size: 50,
+          }),
+        )
+          .then((res) => {
+            const siblingSizes = res.items.filter((item) => item.productId === sku.productId);
+            if (siblingSizes.length > 0) {
+              setStagedQueue((prev) =>
+                prev && prev.selectedSku.productId === sku.productId
+                  ? {
+                      ...prev,
+                      sizeOptions: siblingSizes,
+                    }
+                  : prev,
+              );
+            }
+          })
+          .catch(() => undefined);
+      }
+
+      window.requestAnimationFrame(() => {
+        queueQtyInputRef.current?.focus();
+        queueQtyInputRef.current?.select();
+      });
+    },
+    [catalog],
+  );
+
+  const confirmStagedQueue = () => {
+    if (!stagedQueue) {
+      return;
+    }
+    const qty = parsePositiveWholeQuantity(stagedQueue.quantityRaw);
+    if (qty === null) {
+      setStagedQueue((prev) =>
+        prev ? { ...prev, error: 'Enter a valid positive whole quantity (1 or more).' } : prev,
+      );
+      queueQtyInputRef.current?.focus();
+      return;
+    }
+    const chosenSku = stagedQueue.selectedSku;
+    setStagedQueue(null);
+    void addSkuToCartWithQuantity(chosenSku, qty);
+  };
+
+  const handleBarcodeInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (!isSearchDropdownOpen) {
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setIsSearchDropdownOpen(false);
+      setHighlightedSearchIndex(-1);
+      return;
+    }
+    if (inlineSearchResults.length === 0) {
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setHighlightedSearchIndex((prev) =>
+        prev + 1 >= inlineSearchResults.length ? 0 : prev + 1,
+      );
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setHighlightedSearchIndex((prev) =>
+        prev <= 0 ? inlineSearchResults.length - 1 : prev - 1,
+      );
+      return;
+    }
+    if (event.key === 'Enter' && highlightedSearchIndex >= 0) {
+      const picked = inlineSearchResults[highlightedSearchIndex];
+      if (picked) {
+        event.preventDefault();
+        event.stopPropagation();
+        handleStageProductFromSearch(picked);
+      }
+    }
+  };
+
+  const handleBarcodeSectionBlur = (event: FocusEvent<HTMLElement>) => {
+    const nextFocused = event.relatedTarget as Node | null;
+    if (nextFocused && barcodeSectionRef.current?.contains(nextFocused)) {
+      return;
+    }
+    setIsSearchDropdownOpen(false);
+    setHighlightedSearchIndex(-1);
+  };
 
   const handleBatchSelected = (batch: EligibleBatch) => {
     const modal = batchModalState;
@@ -464,6 +698,7 @@ export function BillingCounterPage({
         internalBarcode: batch.internalBarcode,
         batchLockedByTag: false,
         availableBatches: modal.target.batches,
+        quantity: modal.pendingAdd.quantity,
       });
       requestFocusReturnToScan();
       return;
@@ -640,24 +875,101 @@ export function BillingCounterPage({
     [paymentRowValidations],
   );
 
-  const displaySubtotal =
-    activePreview?.subtotal ??
-    (cartLines.length > 0 ? formatPaiseToInr(cartSummary.subtotalPaise) : null);
-  const displayDiscountTotal =
-    activePreview?.discountTotal ??
-    (cartLines.length > 0 ? formatPaiseToInr(cartSummary.discountTotalPaise) : null);
-  const displayTotal =
-    activePreview?.total ??
-    (cartLines.length > 0 ? formatPaiseToInr(cartSummary.totalPaise) : null);
+  const baseSubtotalPaise =
+    activePreview !== null
+      ? (parseInrToPaise(activePreview.subtotal) ?? 0)
+      : cartLines.length > 0 && !hasLineValidationError
+        ? cartSummary.subtotalPaise
+        : null;
+  const baseLineDiscountPaise =
+    activePreview !== null
+      ? (parseInrToPaise(activePreview.discountTotal) ?? 0)
+      : cartLines.length > 0 && !hasLineValidationError
+        ? cartSummary.discountTotalPaise
+        : null;
+  const baseTotalBeforeExtraPaise =
+    activePreview !== null
+      ? (parseInrToPaise(activePreview.total) ?? 0)
+      : cartLines.length > 0 && !hasLineValidationError
+        ? cartSummary.totalPaise
+        : null;
 
-  const previewTotalPaise = activePreview
-    ? parseInrToPaise(activePreview.total)
-    : cartLines.length > 0 && !hasLineValidationError
-      ? cartSummary.totalPaise
+  let billDiscountError: string | null = null;
+  let billDiscountBps = 0;
+  let billDiscountLabel: string | null = null;
+  const trimmedBillDiscount = billDiscountRaw.trim();
+  if (trimmedBillDiscount) {
+    const parsedPct = parseDiscountPercentBps(trimmedBillDiscount);
+    if (!parsedPct.ok) {
+      billDiscountError = parsedPct.error;
+    } else {
+      billDiscountBps = parsedPct.bps;
+      billDiscountLabel = parsedPct.label;
+    }
+  }
+  const billDiscountPaise =
+    !billDiscountError && billDiscountBps > 0 && baseTotalBeforeExtraPaise !== null
+      ? computeDiscountPaiseFromBps(baseTotalBeforeExtraPaise, billDiscountBps)
+      : 0;
+  const normalizedBillDiscount = billDiscountPaise > 0 ? formatPaiseToInr(billDiscountPaise) : null;
+
+  const payableAfterBillDiscountPaise =
+    baseTotalBeforeExtraPaise !== null
+      ? Math.max(0, baseTotalBeforeExtraPaise - billDiscountPaise)
       : null;
+
+  let extraDiscountError: string | null = null;
+  let extraDiscountPaise = 0;
+  let normalizedExtraDiscount: string | null = null;
+  const trimmedExtraDiscount = extraDiscountRaw.trim();
+  if (trimmedExtraDiscount) {
+    const parsedExtra = normalizeInrPriceInput(trimmedExtraDiscount);
+    if (!parsedExtra.ok) {
+      extraDiscountError = parsedExtra.error;
+    } else {
+      const paise = parseInrToPaise(parsedExtra.value);
+      if (paise === null || paise < 0) {
+        extraDiscountError = 'Extra discount cannot be negative.';
+      } else if (
+        payableAfterBillDiscountPaise !== null &&
+        paise > payableAfterBillDiscountPaise
+      ) {
+        extraDiscountError = `Extra discount (${formatInrDisplay(parsedExtra.value)}) cannot exceed payable amount after discount (${formatInrDisplay(formatPaiseToInr(payableAfterBillDiscountPaise))}).`;
+      } else {
+        extraDiscountPaise = paise;
+        normalizedExtraDiscount = paise > 0 ? parsedExtra.value : null;
+      }
+    }
+  }
+
+  const displaySubtotal =
+    baseSubtotalPaise !== null ? formatPaiseToInr(baseSubtotalPaise) : null;
+  const effectiveDiscountTotalPaise =
+    baseLineDiscountPaise !== null
+      ? baseLineDiscountPaise + billDiscountPaise + extraDiscountPaise
+      : null;
+  const displayDiscountTotal =
+    effectiveDiscountTotalPaise !== null ? formatPaiseToInr(effectiveDiscountTotalPaise) : null;
+  const previewTotalPaise =
+    payableAfterBillDiscountPaise !== null
+      ? Math.max(0, payableAfterBillDiscountPaise - extraDiscountPaise)
+      : null;
+  const displayTotal =
+    previewTotalPaise !== null ? formatPaiseToInr(previewTotalPaise) : null;
+
   const isOverpaid = previewTotalPaise !== null && paidPaise > previewTotalPaise;
   const balanceDuePaise =
     previewTotalPaise !== null ? Math.max(0, previewTotalPaise - paidPaise) : null;
+  const paymentShortfallPaise =
+    cartLines.length > 0 &&
+    !hasLineValidationError &&
+    !billDiscountError &&
+    !extraDiscountError &&
+    previewTotalPaise !== null &&
+    paidPaise > 0 &&
+    paidPaise < previewTotalPaise
+      ? previewTotalPaise - paidPaise
+      : 0;
   const requiresCustomerForCredit = balanceDuePaise !== null && balanceDuePaise > 0;
   const missingCustomerForCredit = requiresCustomerForCredit && !selectedCustomer;
 
@@ -735,6 +1047,8 @@ export function BillingCounterPage({
       setPaymentRows([]);
       setSelectedCustomer(null);
       setExchangeAllowed(false);
+      setBillDiscountRaw('');
+      setExtraDiscountRaw('');
       setShowCheckoutValidation(false);
       setBarcodeLookupError(null);
       setNotFoundBarcode(null);
@@ -814,8 +1128,8 @@ export function BillingCounterPage({
       return;
     }
 
-    if (hasLineValidationError || hasInvalidPaymentRow) {
-      setSubmitError({ message: 'Please fix the highlighted cart or payment fields.' });
+    if (hasLineValidationError || hasInvalidPaymentRow || billDiscountError || extraDiscountError) {
+      setSubmitError({ message: 'Please fix the highlighted cart, discount, or payment fields.' });
       return;
     }
 
@@ -852,12 +1166,16 @@ export function BillingCounterPage({
       .map((entry) => entry.apiPayment)
       .filter((item): item is NonNullable<typeof item> => item !== null);
 
+    const expectedTotalFormatted = displayTotal ?? activePreview.total;
+
     const payload: CreateBillInput = {
       lines: apiPreviewLines,
-      expectedTotal: activePreview.total,
+      expectedTotal: expectedTotalFormatted,
       ...(selectedCustomer ? { customerId: selectedCustomer.customerId } : {}),
       payments: preparedPayments,
       exchangeAllowed,
+      ...(normalizedBillDiscount !== null ? { billDiscount: normalizedBillDiscount } : {}),
+      ...(normalizedExtraDiscount !== null ? { extraDiscount: normalizedExtraDiscount } : {}),
     };
     const payloadKey = JSON.stringify(payload);
 
@@ -937,10 +1255,14 @@ export function BillingCounterPage({
               </p>
             </div>
             <span
-              className={`bill-status-pill bill-status-pill--${getBillStatusDisplay(completedBill.status).variant}`}
+              className={`bill-status-pill bill-status-pill--${getBillStatusDisplay(completedBill.status, completedBill.balanceDue).variant}`}
             >
-              <span aria-hidden="true">{getBillStatusDisplay(completedBill.status).symbol}</span>
-              <span>{getBillStatusDisplay(completedBill.status).label}</span>
+              <span aria-hidden="true">
+                {getBillStatusDisplay(completedBill.status, completedBill.balanceDue).symbol}
+              </span>
+              <span>
+                {getBillStatusDisplay(completedBill.status, completedBill.balanceDue).label}
+              </span>
             </span>
           </div>
 
@@ -987,6 +1309,7 @@ export function BillingCounterPage({
             ref={barcodeSectionRef}
             className="surface-card billing-counter-panel"
             aria-label="Barcode scan and product lookup"
+            onBlur={handleBarcodeSectionBlur}
           >
             <BarcodeScannerPanel
               isLookingUp={isLookingUpBarcode}
@@ -994,8 +1317,192 @@ export function BillingCounterPage({
               disabled={isSubmitting || isResolvingSkuBatches}
               clearErrorSignal={clearBarcodeErrorSignal}
               inputRef={barcodeInputRef}
+              query={searchOrBarcodeQuery}
+              placeholder="Scan barcode or search by name, brand, type, size..."
+              onInputFocus={() => setIsSearchDropdownOpen(true)}
+              onQueryChange={(nextQuery) => {
+                setSearchOrBarcodeQuery(nextQuery);
+                setIsSearchDropdownOpen(true);
+              }}
+              onInputKeyDown={handleBarcodeInputKeyDown}
               onLookupCode={handleLookupBarcode}
             />
+
+            {isSearchDropdownOpen &&
+            (isSearchingProducts ||
+              inlineSearchResults.length > 0 ||
+              inlineSearchError ||
+              debouncedSearchQuery.length > 0) ? (
+              <div
+                className="billing-product-dropdown"
+                role="listbox"
+                aria-label="Matching products"
+              >
+                {inlineSearchError ? (
+                  <p className="catalog-field-error" role="alert">
+                    {inlineSearchError}
+                  </p>
+                ) : isSearchingProducts && inlineSearchResults.length === 0 ? (
+                  <p className="catalog-field-hint">Searching products…</p>
+                ) : inlineSearchResults.length === 0 ? (
+                  <p className="catalog-field-hint">
+                    No active products matched &ldquo;{debouncedSearchQuery}&rdquo;. Press Enter to
+                    look up as a barcode or open Browse All.
+                  </p>
+                ) : (
+                  inlineSearchResults.map((sku, idx) => (
+                    <button
+                      key={sku.skuId}
+                      type="button"
+                      role="option"
+                      aria-selected={highlightedSearchIndex === idx}
+                      className={`billing-product-option${highlightedSearchIndex === idx ? ' billing-product-option--active' : ''}`}
+                      onMouseDown={(event) => {
+                        // Prevent input blur before selection completes
+                        event.preventDefault();
+                      }}
+                      onClick={() => handleStageProductFromSearch(sku)}
+                    >
+                      <div className="billing-product-option__main">
+                        <span className="billing-product-option__title">{sku.productName}</span>
+                        <div className="billing-product-option__meta">
+                          {sku.brand ? <span>Brand: {sku.brand}</span> : null}
+                          {sku.categoryName ? <span>Type: {sku.categoryName}</span> : null}
+                          <span>Size: {sku.size ?? '—'}</span>
+                          <span>
+                            Code: <code>{sku.skuCode}</code>
+                          </span>
+                        </div>
+                      </div>
+                      <div className="billing-product-option__right">
+                        <span>{formatInrDisplay(sku.defaultSellingPrice)}</span>
+                        <span className="billing-product-option__stock">
+                          Stock: {sku.sellableQuantity}
+                        </span>
+                      </div>
+                    </button>
+                  ))
+                )}
+              </div>
+            ) : null}
+
+            {stagedQueue ? (
+              <div className="billing-queue-bar" aria-label="Quick add queue">
+                <div className="billing-queue-bar__top">
+                  <div>
+                    <strong>{stagedQueue.selectedSku.productName}</strong>{' '}
+                    <span className="catalog-field-hint">
+                      {stagedQueue.selectedSku.brand ? `${stagedQueue.selectedSku.brand} · ` : ''}
+                      {stagedQueue.selectedSku.categoryName
+                        ? `${stagedQueue.selectedSku.categoryName} · `
+                        : ''}
+                      {formatInrDisplay(stagedQueue.selectedSku.defaultSellingPrice)} · Stock:{' '}
+                      {stagedQueue.selectedSku.sellableQuantity}
+                    </span>
+                  </div>
+                  <span className="catalog-field-hint">Press Enter to add to cart list</span>
+                </div>
+
+                <div className="billing-queue-bar__controls">
+                  <div className="catalog-field">
+                    <label htmlFor={queueQtyId} className="catalog-label">
+                      Queue Qty
+                    </label>
+                    <input
+                      ref={queueQtyInputRef}
+                      id={queueQtyId}
+                      type="text"
+                      inputMode="numeric"
+                      className="catalog-input"
+                      value={stagedQueue.quantityRaw}
+                      disabled={isSubmitting || isResolvingSkuBatches}
+                      onChange={(event) =>
+                        setStagedQueue((prev) =>
+                          prev ? { ...prev, quantityRaw: event.target.value, error: null } : prev,
+                        )
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          confirmStagedQueue();
+                        } else if (event.key === 'Escape') {
+                          event.preventDefault();
+                          setStagedQueue(null);
+                          requestFocusReturnToScan();
+                        }
+                      }}
+                    />
+                  </div>
+
+                  <div className="catalog-field">
+                    <label htmlFor={queueSizeId} className="catalog-label">
+                      Size
+                    </label>
+                    <select
+                      id={queueSizeId}
+                      className="catalog-select"
+                      value={stagedQueue.selectedSku.skuId}
+                      disabled={isSubmitting || isResolvingSkuBatches}
+                      onChange={(event) => {
+                        const matched = stagedQueue.sizeOptions.find(
+                          (item) => item.skuId === event.target.value,
+                        );
+                        if (matched) {
+                          setStagedQueue((prev) =>
+                            prev ? { ...prev, selectedSku: matched } : prev,
+                          );
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          confirmStagedQueue();
+                        } else if (event.key === 'Escape') {
+                          event.preventDefault();
+                          setStagedQueue(null);
+                          requestFocusReturnToScan();
+                        }
+                      }}
+                    >
+                      {stagedQueue.sizeOptions.map((opt) => (
+                        <option key={opt.skuId} value={opt.skuId}>
+                          {opt.size ?? 'Standard'} — {formatInrDisplay(opt.defaultSellingPrice)}{' '}
+                          (Stock: {opt.sellableQuantity})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="billing-queue-bar__actions">
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      disabled={isSubmitting || isResolvingSkuBatches}
+                      onClick={confirmStagedQueue}
+                    >
+                      Add to List
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        setStagedQueue(null);
+                        requestFocusReturnToScan();
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+
+                {stagedQueue.error ? (
+                  <p className="catalog-field-error" role="alert">
+                    {stagedQueue.error}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
 
             {notFoundBarcode ? (
               <div className="billing-not-found-bar" role="status">
@@ -1040,6 +1547,8 @@ export function BillingCounterPage({
                     setCartLines([]);
                     setPaymentRows([]);
                     setExchangeAllowed(false);
+                    setBillDiscountRaw('');
+                    setExtraDiscountRaw('');
                   }}
                 >
                   Clear cart
@@ -1055,7 +1564,7 @@ export function BillingCounterPage({
                 </p>
               </div>
             ) : (
-              <div className="billing-cart-list">
+              <div className="billing-cart-list billing-cart-list--window">
                 {cartLines.map((line, index) => {
                   const previewLine =
                     activePreview && activePreview.lines[index]?.skuId === line.skuId
@@ -1082,9 +1591,6 @@ export function BillingCounterPage({
                   const qtyInputId = `cart-qty-${line.localId}`;
                   const overrideInputId = `cart-override-${line.localId}`;
                   const overrideErrorId = `cart-override-error-${line.localId}`;
-                  const discountInputId = `cart-discount-${line.localId}`;
-                  const discountHintId = `cart-discount-hint-${line.localId}`;
-                  const discountErrorId = `cart-discount-error-${line.localId}`;
                   const qtyNum = parsePositiveWholeQuantity(line.quantityRaw) ?? 1;
                   const lineTotalDisplay = previewLine
                     ? previewLine.lineTotal
@@ -1122,13 +1628,6 @@ export function BillingCounterPage({
 
                         <div className="billing-cart-item__total">
                           <span>{formatInrDisplay(lineTotalDisplay)}</span>
-                          {lineCalc.discountPaise > 0 && lineCalc.discountPercentLabel ? (
-                            <span className="billing-cart-item__discount-tag">
-                              {formatInrDisplay(formatPaiseToInr(lineCalc.lineSubtotalPaise))} −{' '}
-                              {lineCalc.discountPercentLabel} (-
-                              {formatInrDisplay(formatPaiseToInr(lineCalc.discountPaise))})
-                            </span>
-                          ) : null}
                         </div>
                       </div>
 
@@ -1246,43 +1745,6 @@ export function BillingCounterPage({
                             </p>
                           ) : null}
                         </div>
-
-                        <div className="catalog-field">
-                          <label htmlFor={discountInputId} className="catalog-label">
-                            Line discount (%)
-                          </label>
-                          <input
-                            id={discountInputId}
-                            name={`discountPercent-${line.localId}`}
-                            type="text"
-                            inputMode="decimal"
-                            className="catalog-input"
-                            placeholder="0"
-                            value={line.discountRaw}
-                            disabled={isSubmitting}
-                            onChange={(event) =>
-                              updateCartLine(line.localId, { discountRaw: event.target.value })
-                            }
-                            aria-invalid={validation?.errors.discount ? 'true' : 'false'}
-                            aria-describedby={
-                              validation?.errors.discount
-                                ? discountErrorId
-                                : lineCalc.discountPaise > 0
-                                  ? discountHintId
-                                  : undefined
-                            }
-                          />
-                          {validation?.errors.discount ? (
-                            <p id={discountErrorId} className="catalog-field-error" role="alert">
-                              {validation.errors.discount}
-                            </p>
-                          ) : lineCalc.discountPaise > 0 && lineCalc.discountPercentLabel ? (
-                            <p id={discountHintId} className="catalog-field-hint">
-                              {lineCalc.discountPercentLabel} = -
-                              {formatInrDisplay(formatPaiseToInr(lineCalc.discountPaise))}
-                            </p>
-                          ) : null}
-                        </div>
                       </div>
 
                       <div className="billing-cart-item__actions">
@@ -1376,72 +1838,10 @@ export function BillingCounterPage({
               </div>
             ) : null}
 
-            <div className="billing-totals-box" aria-live="polite">
-              {cartLines.length > 0 ? (
-                <div className="billing-calc-breakdown" aria-label="Itemized calculation">
-                  {cartLines.map((line, index) => {
-                    const calc = cartSummary.lines[index];
-                    const qtyLabel = calc.quantity ?? 0;
-                    return (
-                      <div key={line.localId} className="billing-calc-line">
-                        <div className="billing-total-row billing-total-row--detail">
-                          <span>
-                            {line.productName} ({qtyLabel} × {formatInrDisplay(calc.unitPrice)})
-                          </span>
-                          <span>{formatInrDisplay(formatPaiseToInr(calc.lineSubtotalPaise))}</span>
-                        </div>
-                        {calc.discountPaise > 0 && calc.discountPercentLabel ? (
-                          <div className="billing-total-row billing-total-row--discount-detail">
-                            <span>Discount ({calc.discountPercentLabel})</span>
-                            <span>
-                              -{formatInrDisplay(formatPaiseToInr(calc.discountPaise))}
-                            </span>
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : null}
-              <div className="billing-total-row">
-                <span>Subtotal</span>
-                <span>{displaySubtotal !== null ? formatInrDisplay(displaySubtotal) : '—'}</span>
-              </div>
-              <div className="billing-total-row">
-                <span>Discount</span>
-                <span>
-                  {displayDiscountTotal !== null
-                    ? `-${formatInrDisplay(displayDiscountTotal)}`
-                    : '—'}
-                </span>
-              </div>
-              <div className="billing-total-row billing-total-row--grand">
-                <span>Bill Total</span>
-                <span>{displayTotal !== null ? formatInrDisplay(displayTotal) : '—'}</span>
-              </div>
-              <div className="billing-total-row">
-                <span>Amount received</span>
-                <span>{formatInrDisplay(formatPaiseToInr(paidPaise))}</span>
-              </div>
-              <div className="billing-total-row">
-                <span>Balance due</span>
-                <span>
-                  {balanceDuePaise !== null
-                    ? formatInrDisplay(formatPaiseToInr(balanceDuePaise))
-                    : '—'}
-                </span>
-              </div>
-              {isPreviewLoading ? (
-                <p className="catalog-field-hint">Verifying totals and stock with server…</p>
-              ) : (
-                <p className="catalog-field-hint">
-                  Prices and stock availability are verified again when the bill is posted.
-                </p>
-              )}
-            </div>
-
-            <div className="billing-customer-box">
-              <div className="po-line-card__top">
+            <div className="billing-checkout-grid">
+              <div className="billing-checkout-left">
+                <div className="billing-customer-box">
+                  <div className="po-line-card__top">
                 <span className="catalog-label">Customer (for receipt or credit)</span>
                 <div className="cell-actions__group">
                   <button
@@ -1501,6 +1901,74 @@ export function BillingCounterPage({
               <p className="catalog-field-hint">
                 Returns are not allowed. Enable exchange only when approved for this bill.
               </p>
+            </div>
+
+            <div className="billing-customer-box">
+              <div className="catalog-label-row">
+                <label htmlFor={extraDiscountId} className="catalog-label">
+                  Extra discount (₹)
+                </label>
+                {extraDiscountPaise > 0 ? (
+                  <button
+                    type="button"
+                    className="catalog-inline-link"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      clearPendingAndErrors();
+                      setExtraDiscountRaw('');
+                    }}
+                  >
+                    Clear
+                  </button>
+                ) : null}
+              </div>
+              <input
+                id={extraDiscountId}
+                type="text"
+                inputMode="decimal"
+                className="catalog-input"
+                placeholder="0.00"
+                value={extraDiscountRaw}
+                disabled={isSubmitting || cartLines.length === 0}
+                onChange={(event) => {
+                  clearPendingAndErrors();
+                  setExtraDiscountRaw(event.target.value);
+                }}
+                aria-invalid={extraDiscountError ? 'true' : 'false'}
+                aria-describedby={extraDiscountError ? extraDiscountErrorId : undefined}
+              />
+              {extraDiscountError ? (
+                <p id={extraDiscountErrorId} className="catalog-field-error" role="alert">
+                  {extraDiscountError}
+                </p>
+              ) : (
+                <p className="catalog-field-hint">
+                  Optional rupee discount if customer gives less than payable total.
+                </p>
+              )}
+              {paymentShortfallPaise > 0 && displayTotal !== null ? (
+                <div className="billing-shortfall-notice" role="status">
+                  <p className="billing-shortfall-notice__text">
+                    Payment is{' '}
+                    <strong>{formatInrDisplay(formatPaiseToInr(paymentShortfallPaise))}</strong> less
+                    than Bill Total ({formatInrDisplay(displayTotal)}).
+                  </p>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    disabled={isSubmitting}
+                    onClick={() => {
+                      clearPendingAndErrors();
+                      setExtraDiscountRaw(
+                        formatPaiseToInr(extraDiscountPaise + paymentShortfallPaise),
+                      );
+                    }}
+                  >
+                    Apply {formatInrDisplay(formatPaiseToInr(paymentShortfallPaise))} as Extra
+                    Discount
+                  </button>
+                </div>
+              ) : null}
             </div>
 
             <div className="po-lines-section">
@@ -1666,53 +2134,174 @@ export function BillingCounterPage({
                   );
                 })
               )}
-            </div>
-
-            {isOverpaid && activePreview ? (
-              <div className="alert-banner alert-banner--error" role="alert">
-                <div className="alert-banner__content">
-                  <p>
-                    Payments ({formatInrDisplay(formatPaiseToInr(paidPaise))}) exceed the bill total (
-                    {formatInrDisplay(activePreview.total)}). Overpayment is not allowed.
-                  </p>
                 </div>
               </div>
-            ) : null}
 
-            {submitError ? (
-              <div className="alert-banner alert-banner--error" role="alert">
-                <div className="alert-banner__content">
-                  <p>{submitError.message}</p>
-                  {submitError.requestId ? (
-                    <p className="alert-banner__meta">Request ID: {submitError.requestId}</p>
-                  ) : null}
-                  {submitError.isUnknownOutcome && pendingSubmit ? (
-                    <div className="alert-banner__actions">
-                      <button
-                        type="button"
-                        className="btn-secondary"
-                        disabled={isSubmitting}
-                        onClick={() => {
-                          void executeCheckout(pendingSubmit);
-                        }}
-                      >
-                        Retry checkout
-                      </button>
+              <div className="billing-checkout-right">
+                <div className="billing-totals-box" aria-live="polite">
+                  {cartLines.length > 0 ? (
+                    <div className="billing-calc-breakdown" aria-label="Itemized calculation">
+                      {cartLines.map((line, index) => {
+                        const calc = cartSummary.lines[index];
+                        const qtyLabel = calc.quantity ?? 0;
+                        return (
+                          <div key={line.localId} className="billing-calc-line">
+                            <div className="billing-total-row billing-total-row--detail">
+                              <span>
+                                {line.productName} ({qtyLabel} × {formatInrDisplay(calc.unitPrice)})
+                              </span>
+                              <span>{formatInrDisplay(formatPaiseToInr(calc.lineSubtotalPaise))}</span>
+                            </div>
+                            {calc.discountPaise > 0 && calc.discountPercentLabel ? (
+                              <div className="billing-total-row billing-total-row--discount-detail">
+                                <span>Discount ({calc.discountPercentLabel})</span>
+                                <span>
+                                  -{formatInrDisplay(formatPaiseToInr(calc.discountPaise))}
+                                </span>
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
                     </div>
                   ) : null}
+                  <div className="billing-total-row">
+                    <span>Subtotal</span>
+                    <span>{displaySubtotal !== null ? formatInrDisplay(displaySubtotal) : '—'}</span>
+                  </div>
+                  <div className="billing-extra-discount-box">
+                    <div className="catalog-label-row">
+                      <label htmlFor={billDiscountId} className="catalog-label">
+                        Discount (%)
+                      </label>
+                      {billDiscountBps > 0 ? (
+                        <button
+                          type="button"
+                          className="catalog-inline-link"
+                          disabled={isSubmitting}
+                          onClick={() => {
+                            clearPendingAndErrors();
+                            setBillDiscountRaw('');
+                          }}
+                        >
+                          Clear
+                        </button>
+                      ) : null}
+                    </div>
+                    <input
+                      id={billDiscountId}
+                      type="text"
+                      inputMode="decimal"
+                      className="catalog-input"
+                      placeholder="0"
+                      value={billDiscountRaw}
+                      disabled={isSubmitting || cartLines.length === 0}
+                      onChange={(event) => {
+                        clearPendingAndErrors();
+                        setBillDiscountRaw(event.target.value);
+                      }}
+                      aria-invalid={billDiscountError ? 'true' : 'false'}
+                      aria-describedby={billDiscountError ? billDiscountErrorId : undefined}
+                    />
+                    {billDiscountError ? (
+                      <p id={billDiscountErrorId} className="catalog-field-error" role="alert">
+                        {billDiscountError}
+                      </p>
+                    ) : billDiscountPaise > 0 && billDiscountLabel ? (
+                      <p className="catalog-field-hint">
+                        {billDiscountLabel} = -{formatInrDisplay(formatPaiseToInr(billDiscountPaise))}
+                      </p>
+                    ) : null}
+                  </div>
+                  {billDiscountPaise > 0 && payableAfterBillDiscountPaise !== null ? (
+                    <div className="billing-total-row">
+                      <span>After discount</span>
+                      <span>
+                        {formatInrDisplay(formatPaiseToInr(payableAfterBillDiscountPaise))}
+                      </span>
+                    </div>
+                  ) : null}
+                  <div className="billing-total-row">
+                    <span>Discount</span>
+                    <span>
+                      {displayDiscountTotal !== null
+                        ? `-${formatInrDisplay(displayDiscountTotal)}`
+                        : '—'}
+                    </span>
+                  </div>
+                  <div className="billing-total-row billing-total-row--grand">
+                    <span>Bill Total</span>
+                    <span>{displayTotal !== null ? formatInrDisplay(displayTotal) : '—'}</span>
+                  </div>
+                  <div className="billing-total-row">
+                    <span>Amount received</span>
+                    <span>{formatInrDisplay(formatPaiseToInr(paidPaise))}</span>
+                  </div>
+                  <div className="billing-total-row">
+                    <span>Balance due</span>
+                    <span>
+                      {balanceDuePaise !== null
+                        ? formatInrDisplay(formatPaiseToInr(balanceDuePaise))
+                        : '—'}
+                    </span>
+                  </div>
+                  {isPreviewLoading ? (
+                    <p className="catalog-field-hint">Verifying totals and stock with server…</p>
+                  ) : (
+                    <p className="catalog-field-hint">
+                      Prices and stock availability are verified again when the bill is posted.
+                    </p>
+                  )}
                 </div>
-              </div>
-            ) : null}
 
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={isSubmitting || cartLines.length === 0}
-              aria-busy={isSubmitting}
-              aria-describedby={customerErrorId}
-            >
-              {isSubmitting ? 'Completing bill…' : 'Complete Bill'}
-            </button>
+                {isOverpaid && activePreview ? (
+                  <div className="alert-banner alert-banner--error" role="alert">
+                    <div className="alert-banner__content">
+                      <p>
+                        Payments ({formatInrDisplay(formatPaiseToInr(paidPaise))}) exceed the bill total (
+                        {formatInrDisplay(displayTotal ?? activePreview.total)}). Overpayment is not
+                        allowed.
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+
+                {submitError ? (
+                  <div className="alert-banner alert-banner--error" role="alert">
+                    <div className="alert-banner__content">
+                      <p>{submitError.message}</p>
+                      {submitError.requestId ? (
+                        <p className="alert-banner__meta">Request ID: {submitError.requestId}</p>
+                      ) : null}
+                      {submitError.isUnknownOutcome && pendingSubmit ? (
+                        <div className="alert-banner__actions">
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            disabled={isSubmitting}
+                            onClick={() => {
+                              void executeCheckout(pendingSubmit);
+                            }}
+                          >
+                            Retry checkout
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={isSubmitting || cartLines.length === 0}
+                  aria-busy={isSubmitting}
+                  aria-describedby={customerErrorId}
+                >
+                  {isSubmitting ? 'Completing bill…' : 'Complete Bill'}
+                </button>
+              </div>
+            </div>
           </form>
         </aside>
       </div>

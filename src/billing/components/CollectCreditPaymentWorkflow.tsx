@@ -43,12 +43,18 @@ export function CollectCreditPaymentWorkflow({
   const headingId = useId();
   const amountId = useId();
   const amountErrorId = useId();
+  const extraDiscountCheckId = useId();
+  const extraDiscountAmountId = useId();
+  const extraDiscountReasonId = useId();
   const referenceId = useId();
   const submittingRef = useRef(false);
 
   const [mode, setMode] = useState<PaymentMode>('CASH');
   const [amountRaw, setAmountRaw] = useState(bill.balanceDue);
   const [amountTouched, setAmountTouched] = useState(false);
+  const [applyShortfallAsDiscount, setApplyShortfallAsDiscount] = useState(false);
+  const [extraDiscountRaw, setExtraDiscountRaw] = useState('');
+  const [extraDiscountReasonRaw, setExtraDiscountReasonRaw] = useState('');
   const [referenceRaw, setReferenceRaw] = useState('');
   const [showValidation, setShowValidation] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -64,6 +70,7 @@ export function CollectCreditPaymentWorkflow({
 
   let amountError: string | null = null;
   let normalizedAmount: string | null = null;
+  let paymentPaise = 0;
   const trimmedAmount = amountRaw.trim();
   if (!trimmedAmount) {
     amountError = 'Enter the payment amount collected.';
@@ -79,12 +86,48 @@ export function CollectCreditPaymentWorkflow({
         amountError = `Payment (${formatInrDisplay(parsed.value)}) exceeds current balance due (${formatInrDisplay(bill.balanceDue)}).`;
       } else {
         normalizedAmount = parsed.value;
+        paymentPaise = paise;
+      }
+    }
+  }
+
+  const remainingShortfallPaise =
+    normalizedAmount !== null && paymentPaise < currentBalancePaise
+      ? currentBalancePaise - paymentPaise
+      : 0;
+
+  let extraDiscountError: string | null = null;
+  let normalizedExtraDiscount: string | null = null;
+  let extraDiscountPaise = 0;
+
+  if (applyShortfallAsDiscount && remainingShortfallPaise > 0) {
+    const trimmedExtra = extraDiscountRaw.trim();
+    if (!trimmedExtra) {
+      extraDiscountError = 'Enter the extra discount amount to waive.';
+    } else {
+      const parsedExtra = normalizeInrPriceInput(trimmedExtra);
+      if (!parsedExtra.ok) {
+        extraDiscountError = parsedExtra.error;
+      } else {
+        const paise = parseInrToPaise(parsedExtra.value);
+        if (paise === null || paise <= 0) {
+          extraDiscountError = 'Extra discount must be greater than ₹0.00.';
+        } else if (paise > remainingShortfallPaise) {
+          extraDiscountError = `Extra discount (${formatInrDisplay(parsedExtra.value)}) cannot exceed remaining shortfall (${formatInrDisplay(formatPaiseToInr(remainingShortfallPaise))}).`;
+        } else {
+          normalizedExtraDiscount = parsedExtra.value;
+          extraDiscountPaise = paise;
+        }
       }
     }
   }
 
   const refError =
     referenceRaw.trim().length > 150 ? 'Reference must not exceed 150 characters.' : null;
+  const extraReasonError =
+    extraDiscountReasonRaw.trim().length > 500
+      ? 'Discount note must not exceed 500 characters.'
+      : null;
 
   const invalidatePending = () => {
     setPendingSubmit(null);
@@ -108,8 +151,11 @@ export function CollectCreditPaymentWorkflow({
         attempt.idempotencyKey,
       );
       setPendingSubmit(null);
+      const discountSuffix = attempt.payload.extraDiscount
+        ? ` and extra discount of ${formatInrDisplay(attempt.payload.extraDiscount)} applied`
+        : '';
       onSuccess({
-        message: `Payment of ${formatInrDisplay(attempt.payload.amount)} (${attempt.payload.mode}) recorded on ${bill.billNumber}. Remaining balance due: ${formatInrDisplay(result.balanceDue)}.`,
+        message: `Payment of ${formatInrDisplay(attempt.payload.amount)} (${attempt.payload.mode})${discountSuffix} recorded on ${bill.billNumber}. Remaining balance due: ${formatInrDisplay(result.balanceDue)}.`,
         result,
         stockChanged: false,
       });
@@ -163,7 +209,7 @@ export function CollectCreditPaymentWorkflow({
 
     setShowValidation(true);
     setAmountTouched(true);
-    if (amountError || refError || !normalizedAmount) {
+    if (amountError || refError || extraDiscountError || extraReasonError || !normalizedAmount) {
       return;
     }
 
@@ -172,6 +218,14 @@ export function CollectCreditPaymentWorkflow({
       mode,
       amount: normalizedAmount,
       ...(referenceRaw.trim() ? { reference: referenceRaw.trim() } : {}),
+      ...(applyShortfallAsDiscount && remainingShortfallPaise > 0 && normalizedExtraDiscount
+        ? {
+            extraDiscount: normalizedExtraDiscount,
+            ...(extraDiscountReasonRaw.trim()
+              ? { extraDiscountReason: extraDiscountReasonRaw.trim() }
+              : {}),
+          }
+        : {}),
     };
     const payloadKey = JSON.stringify(payload);
     const attempt: PendingPaymentSubmit =
@@ -301,6 +355,117 @@ export function CollectCreditPaymentWorkflow({
             </p>
           ) : null}
         </div>
+
+        {remainingShortfallPaise > 0 ? (
+          <div className="billing-exchange-toggle">
+            <label htmlFor={extraDiscountCheckId} className="billing-checkbox-label">
+              <input
+                id={extraDiscountCheckId}
+                type="checkbox"
+                checked={applyShortfallAsDiscount}
+                disabled={isSubmitting}
+                onChange={(event) => {
+                  invalidatePending();
+                  const checked = event.target.checked;
+                  setApplyShortfallAsDiscount(checked);
+                  if (checked) {
+                    setExtraDiscountRaw(formatPaiseToInr(remainingShortfallPaise));
+                  }
+                }}
+              />
+              <span>
+                Customer paid less — apply extra discount (up to{' '}
+                {formatInrDisplay(formatPaiseToInr(remainingShortfallPaise))})
+              </span>
+            </label>
+
+            {applyShortfallAsDiscount ? (
+              <>
+                <div className="catalog-field">
+                  <div className="catalog-label-row">
+                    <label htmlFor={extraDiscountAmountId} className="catalog-label">
+                      Extra discount amount (₹)
+                    </label>
+                    <button
+                      type="button"
+                      className="catalog-inline-link"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        invalidatePending();
+                        setExtraDiscountRaw(formatPaiseToInr(remainingShortfallPaise));
+                      }}
+                    >
+                      Waive full remaining ({formatInrDisplay(formatPaiseToInr(remainingShortfallPaise))})
+                    </button>
+                  </div>
+                  <input
+                    id={extraDiscountAmountId}
+                    type="text"
+                    inputMode="decimal"
+                    className="catalog-input"
+                    placeholder="0.00"
+                    value={extraDiscountRaw}
+                    disabled={isSubmitting}
+                    onChange={(event) => {
+                      invalidatePending();
+                      setExtraDiscountRaw(event.target.value);
+                    }}
+                    aria-invalid={showValidation && extraDiscountError ? 'true' : 'false'}
+                  />
+                  {showValidation && extraDiscountError ? (
+                    <p className="catalog-field-error" role="alert">
+                      {extraDiscountError}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className="catalog-field">
+                  <label htmlFor={extraDiscountReasonId} className="catalog-label">
+                    Discount note (optional)
+                  </label>
+                  <input
+                    id={extraDiscountReasonId}
+                    type="text"
+                    className="catalog-input"
+                    maxLength={500}
+                    placeholder="e.g. Customer paid less; waived balance"
+                    value={extraDiscountReasonRaw}
+                    disabled={isSubmitting}
+                    onChange={(event) => {
+                      invalidatePending();
+                      setExtraDiscountReasonRaw(event.target.value);
+                    }}
+                    aria-invalid={extraReasonError ? 'true' : 'false'}
+                  />
+                  {extraReasonError ? (
+                    <p className="catalog-field-error" role="alert">
+                      {extraReasonError}
+                    </p>
+                  ) : null}
+                </div>
+
+                <p className="catalog-field-hint">
+                  After {formatInrDisplay(normalizedAmount ?? '0.00')} payment and{' '}
+                  {formatInrDisplay(formatPaiseToInr(extraDiscountPaise))} extra discount, remaining
+                  balance due becomes{' '}
+                  <strong>
+                    {formatInrDisplay(
+                      formatPaiseToInr(
+                        Math.max(0, currentBalancePaise - paymentPaise - extraDiscountPaise),
+                      ),
+                    )}
+                  </strong>
+                  .
+                </p>
+              </>
+            ) : (
+              <p className="catalog-field-hint">
+                {formatInrDisplay(formatPaiseToInr(remainingShortfallPaise))} will remain as balance
+                due unless you apply an extra discount.
+              </p>
+            )}
+          </div>
+        ) : null}
 
         <div className="catalog-field">
           <label htmlFor={referenceId} className="catalog-label">

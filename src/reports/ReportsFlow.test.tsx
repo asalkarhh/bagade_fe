@@ -83,6 +83,7 @@ function makeMockBillingApi(overrides: Partial<BillingApi> = {}): BillingApi {
     exchangeItems: vi.fn(),
     cancelBill: vi.fn(),
     collectPayment: vi.fn(),
+    applyExtraDiscount: vi.fn(),
     ...overrides,
   };
 }

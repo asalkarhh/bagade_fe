@@ -64,6 +64,11 @@ export interface BarcodeScannerPanelProps {
   disabled?: boolean;
   clearErrorSignal?: number;
   inputRef?: RefObject<HTMLInputElement | null>;
+  query?: string;
+  placeholder?: string;
+  onQueryChange?: (nextQuery: string) => void;
+  onInputFocus?: () => void;
+  onInputKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
   onLookupCode: (rawCode: string) => Promise<boolean>;
 }
 
@@ -73,6 +78,11 @@ export function BarcodeScannerPanel({
   disabled = false,
   clearErrorSignal,
   inputRef,
+  query,
+  placeholder = 'e.g. 00890123456 or BGD00000001',
+  onQueryChange,
+  onInputFocus,
+  onInputKeyDown,
   onLookupCode,
 }: BarcodeScannerPanelProps) {
   const barcodeInputId = useId();
@@ -80,7 +90,19 @@ export function BarcodeScannerPanel({
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const resolvedInputRef = inputRef ?? localInputRef;
 
-  const [codeInput, setCodeInput] = useState('');
+  const [internalCodeInput, setInternalCodeInput] = useState('');
+  const isControlled = query !== undefined;
+  const codeInput = isControlled ? query : internalCodeInput;
+  const updateCodeInput = useCallback(
+    (next: string) => {
+      if (isControlled) {
+        onQueryChange?.(next);
+      } else {
+        setInternalCodeInput(next);
+      }
+    },
+    [isControlled, onQueryChange],
+  );
   const [inputErrorState, setInputErrorState] = useState<{
     signal: number | undefined;
     message: string;
@@ -141,10 +163,10 @@ export function BarcodeScannerPanel({
       setInputErrorState(null);
       const shouldClear = await onLookupCode(trimmed);
       if (shouldClear && mountedRef.current) {
-        setCodeInput('');
+        updateCodeInput('');
       }
     },
-    [clearErrorSignal, onLookupCode, resolvedInputRef],
+    [clearErrorSignal, onLookupCode, resolvedInputRef, updateCodeInput],
   );
 
   useEffect(() => {
@@ -197,7 +219,7 @@ export function BarcodeScannerPanel({
           consumedScanRef.current = true;
           const scannedValue = match.rawValue.trim();
           closeCamera();
-          setCodeInput(scannedValue);
+          updateCodeInput(scannedValue);
           await triggerLookup(scannedValue);
         }
       } catch {
@@ -216,7 +238,7 @@ export function BarcodeScannerPanel({
         window.clearInterval(timerId);
       }
     };
-  }, [cameraActive, closeCamera, triggerLookup]);
+  }, [cameraActive, closeCamera, triggerLookup, updateCodeInput]);
 
   const handleStartCamera = async () => {
     if (disabled || isStartingCamera) {
@@ -276,6 +298,10 @@ export function BarcodeScannerPanel({
     if (event.nativeEvent.isComposing) {
       return;
     }
+    onInputKeyDown?.(event);
+    if (event.defaultPrevented) {
+      return;
+    }
     if (event.key === 'Enter') {
       // Intercept Enter from USB keyboard-style barcode scanners so the outer receipt form does not submit.
       event.preventDefault();
@@ -311,14 +337,15 @@ export function BarcodeScannerPanel({
             inputMode="text"
             className="catalog-input"
             value={codeInput}
+            onFocus={onInputFocus}
             onChange={(event) => {
-              setCodeInput(event.target.value);
+              updateCodeInput(event.target.value);
               if (inputError && event.target.value.trim()) {
                 setInputErrorState(null);
               }
             }}
             onKeyDown={handleBarcodeKeyDown}
-            placeholder="e.g. 00890123456 or BGD00000001"
+            placeholder={placeholder}
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}

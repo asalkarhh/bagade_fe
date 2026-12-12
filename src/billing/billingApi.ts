@@ -1,6 +1,8 @@
 import { apiClient, type ApiClient, type BlobDownloadResponse } from '../api/client.ts';
 import type { PagedResponse } from '../catalog/types.ts';
 import type {
+  ApplyExtraDiscountInput,
+  ApplyExtraDiscountResponse,
   BillDetail,
   BillLineInput,
   BillPreviewResponse,
@@ -120,6 +122,11 @@ export interface BillingApi {
     input: CollectBillPaymentInput,
     idempotencyKey: string,
   ): Promise<CollectBillPaymentResponse>;
+  applyExtraDiscount(
+    billId: string,
+    input: ApplyExtraDiscountInput,
+    idempotencyKey: string,
+  ): Promise<ApplyExtraDiscountResponse>;
 }
 
 export function createBillingApi(client: ApiClient = apiClient): BillingApi {
@@ -179,6 +186,14 @@ export function createBillingApi(client: ApiClient = apiClient): BillingApi {
       }
       if (input.exchangeAllowed !== undefined) {
         body.exchangeAllowed = input.exchangeAllowed;
+      }
+      const billDiscount = normalizeOptionalText(input.billDiscount);
+      if (billDiscount !== null) {
+        body.billDiscount = billDiscount;
+      }
+      const extraDiscount = normalizeOptionalText(input.extraDiscount);
+      if (extraDiscount !== null) {
+        body.extraDiscount = extraDiscount;
       }
 
       return client.post<CreateBillResponse>('/bills', body, {
@@ -340,6 +355,8 @@ export function createBillingApi(client: ApiClient = apiClient): BillingApi {
       idempotencyKey: string,
     ): Promise<CollectBillPaymentResponse> {
       const ref = normalizeOptionalText(input.reference);
+      const extraDiscount = normalizeOptionalText(input.extraDiscount);
+      const extraDiscountReason = normalizeOptionalText(input.extraDiscountReason);
       return client.post<CollectBillPaymentResponse>(
         `/bills/${encodeURIComponent(billId)}/payments`,
         {
@@ -347,6 +364,29 @@ export function createBillingApi(client: ApiClient = apiClient): BillingApi {
           mode: input.mode,
           amount: input.amount.trim(),
           ...(ref !== null ? { reference: ref } : {}),
+          ...(extraDiscount !== null ? { extraDiscount } : {}),
+          ...(extraDiscountReason !== null ? { extraDiscountReason } : {}),
+        },
+        {
+          headers: {
+            'Idempotency-Key': idempotencyKey,
+          },
+        },
+      );
+    },
+
+    async applyExtraDiscount(
+      billId: string,
+      input: ApplyExtraDiscountInput,
+      idempotencyKey: string,
+    ): Promise<ApplyExtraDiscountResponse> {
+      const reason = normalizeOptionalText(input.reason);
+      return client.post<ApplyExtraDiscountResponse>(
+        `/bills/${encodeURIComponent(billId)}/discounts`,
+        {
+          expectedVersion: input.expectedVersion,
+          amount: input.amount.trim(),
+          ...(reason !== null ? { reason } : {}),
         },
         {
           headers: {

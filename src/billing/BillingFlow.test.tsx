@@ -20,6 +20,7 @@ import type {
   BillPreviewResponse,
   BillPrintData,
   BillSummary,
+  CollectBillPaymentResponse,
   CreateBillResponse,
   Customer,
 } from './types.ts';
@@ -72,6 +73,7 @@ function makeMockBillingApi(overrides: Partial<BillingApi> = {}): BillingApi {
     exchangeItems: vi.fn(),
     cancelBill: vi.fn(),
     collectPayment: vi.fn(),
+    applyExtraDiscount: vi.fn(),
     ...overrides,
   };
 }
@@ -264,11 +266,11 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
     expect(within(kurtiCard1).getByLabelText('Quantity (Cotton Kurti)')).toHaveValue('2');
     expect(within(kurtiCard1).getByLabelText('Unit price (₹)')).toHaveValue('850.00');
 
-    // 3. Edit discount (%) on line 1 (10% of 1700 = 170.00), then scan branded item again -> keeps a separate line 2!
-    const discountInput = within(kurtiCard1).getByLabelText('Line discount (%)');
-    await user.type(discountInput, '10');
-    expect(document.activeElement).toBe(discountInput);
-    expect(within(kurtiCard1).getByText('10% = -₹170.00')).toBeInTheDocument();
+    // 3. Edit unit price on line 1 (2 × 765.00 = 1530.00), then scan branded item again -> keeps a separate line 2!
+    const priceInput = within(kurtiCard1).getByLabelText('Unit price (₹)');
+    await user.clear(priceInput);
+    await user.type(priceInput, '765.00');
+    expect(document.activeElement).toBe(priceInput);
 
     await user.type(scanInput, '0089012345{enter}');
     const kurtiCard2 = await screen.findByRole('article', {
@@ -314,13 +316,12 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
     // Cashier's focus was NOT stolen while editing qtyLine2!
     expect(document.activeElement).toBe(qtyLine2);
 
-    // Wait for preview total: 2*850 - 170 + 1*850 + 1*4500 = 6880.00 (subtotal 7050 - 170 = 6880.00)
+    // Wait for preview total: 2*765 + 1*850 + 1*4500 = 6880.00
     const billTotalRow = screen.getByText('Bill Total').closest('.billing-total-row') as HTMLElement;
     await waitFor(() => {
       expect(within(billTotalRow).getByText('₹6,880.00')).toBeInTheDocument();
     });
-    expect(screen.getByText('Cotton Kurti (2 × ₹850.00)')).toBeInTheDocument();
-    expect(screen.getByText('Discount (10%)')).toBeInTheDocument();
+    expect(screen.getByText('Cotton Kurti (2 × ₹765.00)')).toBeInTheDocument();
 
     // Split payment: Cash 3000 + UPI remaining (3880.00)
     await user.click(screen.getByRole('button', { name: 'Split Cash + UPI' }));
@@ -339,7 +340,7 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
     expect(submittedKey).toBeTruthy();
     expect(submittedPayload).toEqual({
       lines: [
-        { skuId: 'sku-kurti', quantity: 2, discountAmount: '170.00' },
+        { skuId: 'sku-kurti', quantity: 2, unitPriceOverride: '765.00' },
         { skuId: 'sku-kurti', quantity: 1 },
         { skuId: 'sku-saree', quantity: 1, batchId: 'batch-silk-77' },
       ],
@@ -372,6 +373,31 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
       expect(createBill).toHaveBeenCalledTimes(2);
     });
     expect(createBill.mock.calls[1][0]).toMatchObject({ exchangeAllowed: true });
+
+    // Start bill #3: item is ₹850.00, apply 10% bill discount (-₹85.00 -> ₹765.00 payable), customer pays ₹750.00 -> ₹15.00 mismatch -> Apply as Extra Discount
+    await user.click(screen.getByRole('button', { name: 'New Bill' }));
+    await user.type(scanInput, '0089012345{enter}');
+    expect(await screen.findByText('Cotton Kurti')).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Discount (%)'), '10');
+    const afterDiscountRow = screen
+      .getByText('After discount')
+      .closest('.billing-total-row') as HTMLElement;
+    expect(within(afterDiscountRow).getByText('₹765.00')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '+ Add payment' }));
+    const shortPayAmt = screen.getByLabelText('Amount (₹) (1)');
+    await user.type(shortPayAmt, '750');
+    expect(await screen.findByText(/Payment is/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Apply ₹15\.00 as Extra Discount/i }));
+    expect(screen.getByLabelText('Extra discount (₹)')).toHaveValue('15.00');
+    await user.click(screen.getByRole('button', { name: 'Complete Bill' }));
+    await waitFor(() => {
+      expect(createBill).toHaveBeenCalledTimes(3);
+    });
+    expect(createBill.mock.calls[2][0]).toMatchObject({
+      expectedTotal: '750.00',
+      billDiscount: '85.00',
+      extraDiscount: '15.00',
+    });
     expect(catalog.listSkus).toHaveBeenCalled();
     expect(inventory.listInventory).toHaveBeenCalled();
     expect(billing.listBills).toHaveBeenCalled();
@@ -596,19 +622,24 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
 
     const card = await screen.findByRole('article', { name: 'Polo Tshirt cart line 1' });
     expect(within(card).getByLabelText('Unit price (₹)')).toHaveValue('700.00');
+    expect(within(card).queryByLabelText('Line discount (%)')).not.toBeInTheDocument();
 
-    const discountPctInput = within(card).getByLabelText('Line discount (%)');
-    await user.type(discountPctInput, '15');
+    // Overall Discount (%) first (700 - 15% = 595), then Extra Discount (₹) below payments (595 - 20 = 575)
+    await user.type(screen.getByLabelText('Discount (%)'), '15');
 
-    expect(within(card).getByText('15% = -₹105.00')).toBeInTheDocument();
     const breakdown = screen.getByLabelText('Itemized calculation');
     expect(within(breakdown).getByText('Polo Tshirt (1 × ₹700.00)')).toBeInTheDocument();
-    expect(within(breakdown).getByText('Discount (15%)')).toBeInTheDocument();
-    expect(within(breakdown).getByText('-₹105.00')).toBeInTheDocument();
+    expect(screen.getByText('15% = -₹105.00')).toBeInTheDocument();
+    const afterDiscountRow = screen
+      .getByText('After discount')
+      .closest('.billing-total-row') as HTMLElement;
+    expect(within(afterDiscountRow).getByText('₹595.00')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Extra discount (₹)'), '20');
 
     const billTotalRow = screen.getByText('Bill Total').closest('.billing-total-row') as HTMLElement;
     await waitFor(() => {
-      expect(within(billTotalRow).getByText('₹595.00')).toBeInTheDocument();
+      expect(within(billTotalRow).getByText('₹575.00')).toBeInTheDocument();
     });
   });
 
@@ -804,6 +835,15 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
         paid: '1000.00',
         balanceDue: '800.00',
       },
+      {
+        billId: 'bill-51',
+        billNumber: 'BILL-2026-0051',
+        issueDate: '2026-11-25',
+        status: 'ISSUED',
+        total: '1200.00',
+        paid: '1200.00',
+        balanceDue: '0.00',
+      },
     ];
 
     const detail: BillDetail = {
@@ -873,7 +913,7 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
       allocationReversals: [],
     };
 
-    const listBills = vi.fn(async () => ({ items: summaries, page: 0, size: 25, total: 1 }));
+    const listBills = vi.fn(async () => ({ items: summaries, page: 0, size: 25, total: 2 }));
     const getBill = vi.fn(async () => detail);
     const getBillPrintData = vi.fn(
       async (_billId: string, revision?: number | null): Promise<BillPrintData> => ({
@@ -909,14 +949,47 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
       }),
     );
 
+    const collectPayment = vi.fn(async (): Promise<CollectBillPaymentResponse> => ({
+      paymentId: 'pay-50-2',
+      billId: 'bill-50',
+      version: 3,
+      balanceDue: '0.00',
+      total: '1800.00',
+      discountTotal: '100.00',
+      extraDiscount: '0.00',
+    }));
+
     const billing = makeMockBillingApi({
       listBills,
       getBill,
       getBillPrintData,
+      collectPayment,
     });
 
     const historyRender = renderWithRouter(<BillHistoryPage api={billing} />, '/billing/history');
     expect(await screen.findByText('BILL-2026-0050')).toBeInTheDocument();
+    const pendingBtn = screen.getByRole('button', {
+      name: /Update payment or view history for BILL-2026-0050 \(Pending\)/i,
+    });
+    expect(pendingBtn).toBeInTheDocument();
+    expect(screen.getByText('Paid')).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Paid' })).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Total' })).toBeInTheDocument();
+
+    // Clicking Pending status opens Payment & Status popup with payment history and Add Payment form
+    await user.click(pendingBtn);
+    const statusDialog = await screen.findByRole('dialog', {
+      name: 'Payment & Status — BILL-2026-0050',
+    });
+    expect(await within(statusDialog).findByText('UPI-50')).toBeInTheDocument();
+    await user.click(within(statusDialog).getByRole('button', { name: 'Record Payment' }));
+    await waitFor(() => {
+      expect(collectPayment).toHaveBeenCalledTimes(1);
+    });
+    expect(
+      await within(statusDialog).findByText(/Remaining balance due: ₹0\.00/i),
+    ).toBeInTheDocument();
+    await user.click(within(statusDialog).getByRole('button', { name: 'Done' }));
 
     // Filter by billNumber and check query params passed cleanly
     await user.type(screen.getByLabelText('Bill number'), 'BILL-2026-0050');
@@ -963,6 +1036,168 @@ describe('FE05 Counter Billing, Credit Checkout, and 80 mm Receipt Printing', ()
     ).toBeInTheDocument();
     expect(within(printDialog).getByRole('button', { name: 'Print again' })).toBeInTheDocument();
   });
+
+  it('shows inline 10-item product search dropdown on scan focus, stages into size/qty queue, adds on Enter, and keeps cart scrollable in bounded window', async () => {
+    const user = userEvent.setup();
+
+    const shirtM: SkuListItem = {
+      skuId: 'sku-shirt-m',
+      productId: 'prod-shirt',
+      productName: 'Oxford Linen Shirt',
+      brand: 'Raymonds',
+      categoryName: 'Shirts',
+      size: 'M',
+      skuCode: 'OXF-M',
+      defaultSellingPrice: '1200.00',
+      sellableQuantity: 6,
+      active: true,
+      version: 1,
+    };
+    const shirtL: SkuListItem = {
+      skuId: 'sku-shirt-l',
+      productId: 'prod-shirt',
+      productName: 'Oxford Linen Shirt',
+      brand: 'Raymonds',
+      categoryName: 'Shirts',
+      size: 'L',
+      skuCode: 'OXF-L',
+      defaultSellingPrice: '1300.00',
+      sellableQuantity: 4,
+      active: true,
+      version: 1,
+    };
+    const extraSkus: SkuListItem[] = Array.from({ length: 10 }, (_, index) => ({
+      skuId: `sku-extra-${index + 1}`,
+      productId: `prod-extra-${index + 1}`,
+      productName: `Casual Tee ${index + 1}`,
+      brand: 'CottonKing',
+      categoryName: 'T-Shirts',
+      size: 'Free',
+      skuCode: `TEE-${index + 1}`,
+      defaultSellingPrice: '499.00',
+      sellableQuantity: 10,
+      active: true,
+      version: 1,
+    }));
+
+    const catalogMap = Object.fromEntries(
+      [shirtM, shirtL, ...extraSkus].map((sku) => [
+        sku.skuId,
+        {
+          skuCode: sku.skuCode,
+          productName: sku.productName,
+          size: sku.size,
+          unitSellingPrice: sku.defaultSellingPrice,
+          availableQuantity: sku.sellableQuantity,
+        },
+      ]),
+    );
+
+    const listSkus = vi.fn(async (params?: { q?: string; status?: string; size?: number }) => {
+      if (params?.q === 'Oxford Linen Shirt') {
+        return { items: [shirtM, shirtL], page: 0, size: 50, total: 2 };
+      }
+      if (params?.q) {
+        const q = params.q.toLowerCase();
+        const filtered = [shirtM, ...extraSkus].filter(
+          (item) =>
+            item.productName.toLowerCase().includes(q) ||
+            (item.brand ?? '').toLowerCase().includes(q) ||
+            (item.categoryName ?? '').toLowerCase().includes(q) ||
+            item.skuCode.toLowerCase().includes(q),
+        );
+        return {
+          items: filtered.slice(0, params.size ?? 10),
+          page: 0,
+          size: 10,
+          total: filtered.length,
+        };
+      }
+      return {
+        items: [shirtM, ...extraSkus].slice(0, params?.size ?? 10),
+        page: 0,
+        size: params?.size ?? 10,
+        total: 11,
+      };
+    });
+
+    const billing = makeMockBillingApi({
+      previewBill: vi.fn(async (lines: BillLineInput[]) => computeMockPreview(lines, catalogMap)),
+    });
+    const inventory = makeMockInventoryApi({
+      listInventory: vi.fn(async () => ({ items: [], page: 0, size: 5, total: 0 })),
+    });
+    const catalog = makeMockCatalogApi({ listSkus });
+
+    renderWithRouter(
+      <BillingCounterPage billing={billing} inventory={inventory} catalog={catalog} />,
+    );
+
+    const scanInput = screen.getByLabelText(/Barcode \(supplier or internal\)/);
+    await user.click(scanInput);
+
+    // Clicking input opens dropdown capped at 10 items
+    const listbox = await screen.findByRole('listbox', { name: 'Matching products' });
+    expect(within(listbox).getAllByRole('option')).toHaveLength(10);
+    expect(within(listbox).getByText('Brand: Raymonds')).toBeInTheDocument();
+    expect(within(listbox).getByText('Type: Shirts')).toBeInTheDocument();
+
+    // Typing brand/type filters inline list
+    await user.type(scanInput, 'Raymonds');
+    await waitFor(() => {
+      expect(listSkus).toHaveBeenCalledWith(
+        expect.objectContaining({ q: 'Raymonds', status: 'ACTIVE', page: 0, size: 10 }),
+        expect.any(AbortSignal),
+      );
+    });
+
+    await user.click(within(listbox).getByRole('option', { name: /Oxford Linen Shirt/i }));
+
+    // Stages into quick-add queue with editable Size & Qty and auto-focused Queue Qty
+    const queueBar = await screen.findByLabelText('Quick add queue');
+    const qtyInput = within(queueBar).getByLabelText('Queue Qty');
+    expect(qtyInput).toHaveFocus();
+
+    const sizeSelect = within(queueBar).getByLabelText('Size');
+    await waitFor(() => {
+      expect(within(sizeSelect).getAllByRole('option')).toHaveLength(2);
+    });
+    await user.selectOptions(sizeSelect, 'sku-shirt-l');
+    await user.clear(qtyInput);
+    await user.type(qtyInput, '2{Enter}');
+
+    // Added to bounded Cart window and focus returns to scan/search input
+    expect(await screen.findByRole('heading', { name: 'Cart (1 line)' })).toBeInTheDocument();
+    expect(screen.getByText('OXF-L')).toBeInTheDocument();
+    expect(screen.getByLabelText('Quantity (Oxford Linen Shirt)')).toHaveValue('2');
+    expect(scanInput).toHaveFocus();
+
+    // Add 9 tees from the focus dropdown + 1 via filter so cart reaches 11 lines (>10)
+    for (let i = 0; i < 9; i += 1) {
+      await user.click(scanInput);
+      const box = await screen.findByRole('listbox', { name: 'Matching products' });
+      const teeOption = await within(box).findByRole('option', {
+        name: new RegExp(`Casual Tee ${i + 1}\\b`, 'i'),
+      });
+      await user.click(teeOption);
+      const bar = await screen.findByLabelText('Quick add queue');
+      await user.click(within(bar).getByRole('button', { name: 'Add to List' }));
+    }
+
+    await user.click(scanInput);
+    await user.type(scanInput, 'TEE-10');
+    const box10 = await screen.findByRole('listbox', { name: 'Matching products' });
+    await user.click(
+      await within(box10).findByRole('option', { name: /Casual Tee 10\b/i }),
+    );
+    const bar10 = await screen.findByLabelText('Quick add queue');
+    await user.click(within(bar10).getByRole('button', { name: 'Add to List' }));
+
+    expect(await screen.findByRole('heading', { name: 'Cart (11 lines)' })).toBeInTheDocument();
+    const cartPanel = screen.getByLabelText('Billing cart');
+    expect(cartPanel.querySelector('.billing-cart-list--window')).not.toBeNull();
+    expect(screen.getByRole('heading', { name: 'Checkout & Payment' })).toBeInTheDocument();
+  }, 15_000);
 
   it('allows both WORKER and OWNER to access /billing, /billing/history, and /billing/:billId via AppRoutes', async () => {
     for (const role of ['WORKER', 'OWNER'] as const) {

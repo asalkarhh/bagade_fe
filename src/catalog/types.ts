@@ -55,6 +55,8 @@ export interface SkuListItem {
   skuId: string;
   productId: string | null;
   productName: string;
+  brand?: string | null;
+  categoryName?: string | null;
   size: string | null;
   skuCode: string;
   defaultSellingPrice: string;
