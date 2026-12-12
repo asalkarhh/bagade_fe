@@ -214,3 +214,67 @@ export interface StockAuditReport {
   size: number;
   total: number;
 }
+
+export interface BusinessOverviewParams {
+  from: string;
+  to: string;
+}
+
+export interface BusinessOverviewPoint {
+  bucketKey: string;
+  label: string;
+  sales: string;
+  profit: string | null;
+  costComplete: boolean;
+  purchases: string;
+  expenses: string;
+}
+
+export interface ExpenseBreakdownItem {
+  category: string;
+  amount: string;
+  sharePercent: string;
+}
+
+export interface TopProductPerformance {
+  skuId: string;
+  skuCode: string;
+  productName: string;
+  size: string | null;
+  unitsSold: number;
+  netSales: string;
+  grossProfit: string | null;
+  costComplete: boolean;
+}
+
+export interface BusinessOverview {
+  from: string;
+  to: string;
+  previousFrom: string;
+  previousTo: string;
+  totalSales: string;
+  totalCogs: string | null;
+  grossProfit: string | null;
+  costComplete: boolean;
+  totalPurchases: string;
+  totalExpenses: string;
+  netProfit: string | null;
+  billsCount: number;
+  netUnitsSold: number;
+  averageBillValue: string;
+  grossMarginPercent: string | null;
+  netMarginPercent: string | null;
+  cashNetCollected: string;
+  upiNetCollected: string;
+  previousSales: string;
+  salesGrowthPercent: string | null;
+  previousProfit: string | null;
+  profitGrowthPercent: string | null;
+  previousPurchases: string;
+  purchasesGrowthPercent: string | null;
+  previousExpenses: string;
+  expensesGrowthPercent: string | null;
+  trend: BusinessOverviewPoint[];
+  expenseBreakdown: ExpenseBreakdownItem[];
+  topProducts: TopProductPerformance[];
+}

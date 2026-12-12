@@ -16,6 +16,7 @@ import { SalesReportPage } from './SalesReportPage.tsx';
 import { StockAgeingReportPage } from './StockAgeingReportPage.tsx';
 import { StockAuditReportPage } from './StockAuditReportPage.tsx';
 import type {
+  BusinessOverview,
   CollectionsReport,
   SalesReport,
   StockAgeingReport,
@@ -33,6 +34,37 @@ function jsonResponse(body: unknown, status = 200) {
 
 function makeMockReportsApi(overrides: Partial<ReportsApi> = {}): ReportsApi {
   return {
+    getBusinessOverview: vi.fn(async () => ({
+      from: '2026-11-01',
+      to: '2026-11-26',
+      previousFrom: '2026-10-06',
+      previousTo: '2026-10-31',
+      totalSales: '0.00',
+      totalCogs: '0.00',
+      grossProfit: '0.00',
+      costComplete: true,
+      totalPurchases: '0.00',
+      totalExpenses: '0.00',
+      netProfit: '0.00',
+      billsCount: 0,
+      netUnitsSold: 0,
+      averageBillValue: '0.00',
+      grossMarginPercent: null,
+      netMarginPercent: null,
+      cashNetCollected: '0.00',
+      upiNetCollected: '0.00',
+      previousSales: '0.00',
+      salesGrowthPercent: null,
+      previousProfit: '0.00',
+      profitGrowthPercent: null,
+      previousPurchases: '0.00',
+      purchasesGrowthPercent: null,
+      previousExpenses: '0.00',
+      expensesGrowthPercent: null,
+      trend: [],
+      expenseBreakdown: [],
+      topProducts: [],
+    })),
     getSalesReport: vi.fn(),
     getVendorReport: vi.fn(),
     getStockAgeingReport: vi.fn(),
@@ -653,5 +685,263 @@ describe('FE08 Owner Reports', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('0 SKUs sold in period')).toBeInTheDocument();
+  });
+
+  it('renders business growth KPI cards, sales/profit/purchase/expense trend chart, expense categories, and top products on /reports', async () => {
+    const user = userEvent.setup();
+    const overview: BusinessOverview = {
+      from: '2026-12-01',
+      to: '2026-12-12',
+      previousFrom: '2026-11-19',
+      previousTo: '2026-11-30',
+      totalSales: '25000.00',
+      totalCogs: '15000.00',
+      grossProfit: '10000.00',
+      costComplete: true,
+      totalPurchases: '18000.00',
+      totalExpenses: '2500.00',
+      netProfit: '7500.00',
+      billsCount: 12,
+      netUnitsSold: 25,
+      averageBillValue: '2083.33',
+      grossMarginPercent: '40.0',
+      netMarginPercent: '30.0',
+      cashNetCollected: '15000.00',
+      upiNetCollected: '10000.00',
+      previousSales: '20000.00',
+      salesGrowthPercent: '25.0',
+      previousProfit: '5000.00',
+      profitGrowthPercent: '50.0',
+      previousPurchases: '12000.00',
+      purchasesGrowthPercent: '50.0',
+      previousExpenses: '3000.00',
+      expensesGrowthPercent: '-16.7',
+      trend: [
+        {
+          bucketKey: '2026-12-01',
+          label: '1 Dec',
+          sales: '12000.00',
+          profit: '3600.00',
+          costComplete: true,
+          purchases: '8000.00',
+          expenses: '900.00',
+        },
+        {
+          bucketKey: '2026-12-12',
+          label: '12 Dec',
+          sales: '13000.00',
+          profit: '3900.00',
+          costComplete: true,
+          purchases: '10000.00',
+          expenses: '1600.00',
+        },
+      ],
+      expenseBreakdown: [
+        { category: 'Staff Tea & Snacks', amount: '1500.00', sharePercent: '60.0' },
+        { category: 'Electricity', amount: '1000.00', sharePercent: '40.0' },
+      ],
+      topProducts: [
+        {
+          skuId: 'sku-top-1',
+          skuCode: 'SILK-01',
+          productName: 'Banarasi Saree',
+          size: 'Standard',
+          unitsSold: 8,
+          netSales: '16000.00',
+          grossProfit: '6400.00',
+          costComplete: true,
+        },
+      ],
+    };
+
+    const salesReport: SalesReport = {
+      from: '2026-12-01',
+      to: '2026-12-12',
+      categoryId: null,
+      skuId: null,
+      minPrice: null,
+      maxPrice: null,
+      netUnitsSold: 25,
+      netSales: '25000.00',
+      cogs: '15000.00',
+      grossProfit: '10000.00',
+      costComplete: true,
+      nonSellableReturnUnits: 0,
+      nonSellableReturnCost: '0.00',
+      nonSellableReturnSalesValue: '0.00',
+      operatingExpenses: '2500.00',
+      estimatedProfit: '7500.00',
+      items: [],
+      page: 0,
+      size: 25,
+      total: 0,
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/reports']}>
+        <SalesReportPage
+          api={makeMockReportsApi({
+            getBusinessOverview: vi.fn(async () => overview),
+            getSalesReport: vi.fn(async () => salesReport),
+          })}
+          catalog={makeMockCatalogApi()}
+        />
+      </MemoryRouter>,
+    );
+
+    const analytics = await screen.findByLabelText('Business performance and growth analytics');
+    expect(within(analytics).getByText('Total Sales (Growth)')).toBeInTheDocument();
+    expect(within(analytics).getByText(/\+25\.0%/)).toBeInTheDocument();
+    expect(within(analytics).getByText('₹18,000.00')).toBeInTheDocument();
+    expect(within(analytics).getByText('Staff Tea & Snacks')).toBeInTheDocument();
+    expect(within(analytics).getByText('Banarasi Saree')).toBeInTheDocument();
+    expect(within(analytics).getByText(/Cash Collected: ₹15,000\.00 \(60%\)/)).toBeInTheDocument();
+
+    // Toggling metric pills and Line/Bar Graph modes updates aria-pressed cleanly
+    const lineBtn = within(analytics).getByRole('button', { name: 'Line Graph' });
+    const barBtn = within(analytics).getByRole('button', { name: 'Bar Graph' });
+    expect(lineBtn).toHaveAttribute('aria-pressed', 'true');
+    await user.click(barBtn);
+    expect(barBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      within(analytics).getByLabelText('Period totals bar comparison'),
+    ).toBeInTheDocument();
+
+    const salesToggle = within(analytics).getByRole('button', { name: 'Sales' });
+    expect(salesToggle).toHaveAttribute('aria-pressed', 'true');
+    await user.click(salesToggle);
+    expect(salesToggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('builds fallback visual graphs from sales report and expenses when overview endpoint is unavailable', async () => {
+    const salesReport: SalesReport = {
+      from: '2026-12-10',
+      to: '2026-12-12',
+      categoryId: null,
+      skuId: null,
+      minPrice: null,
+      maxPrice: null,
+      netUnitsSold: 4,
+      netSales: '4500.00',
+      cogs: '2500.00',
+      grossProfit: '2000.00',
+      costComplete: true,
+      nonSellableReturnUnits: 0,
+      nonSellableReturnCost: '0.00',
+      nonSellableReturnSalesValue: '0.00',
+      operatingExpenses: '300.00',
+      estimatedProfit: '1700.00',
+      items: [
+        {
+          skuId: 'sku-fb-1',
+          skuCode: 'TS-01',
+          productName: 'Cotton Tshirt',
+          size: 'L',
+          netUnitsSold: 4,
+          netSales: '4500.00',
+          cogs: '2500.00',
+          grossProfit: '2000.00',
+          costComplete: true,
+          nonSellableReturnUnits: 0,
+          nonSellableReturnCost: '0.00',
+          nonSellableReturnSalesValue: '0.00',
+        },
+      ],
+      page: 0,
+      size: 25,
+      total: 1,
+    };
+
+    render(
+      <MemoryRouter initialEntries={['/reports']}>
+        <SalesReportPage
+          api={makeMockReportsApi({
+            getBusinessOverview: vi.fn(async () => {
+              throw new ApiClientError({
+                kind: 'http',
+                status: 404,
+                code: 'NOT_FOUND',
+                message: 'No static resource api/v1/reports/overview',
+              });
+            }),
+            getSalesReport: vi.fn(async () => salesReport),
+            getCollectionsReport: vi.fn(async () => ({
+              from: '2026-12-10',
+              to: '2026-12-12',
+              customerId: null,
+              cashCollected: '3000.00',
+              upiCollected: '1500.00',
+              totalCollections: '4500.00',
+              cashRefunded: '0.00',
+              upiRefunded: '0.00',
+              totalRefunds: '0.00',
+              netCollections: '4500.00',
+              creditSales: '0.00',
+              outstandingBalanceAsOfEnd: '0.00',
+              items: [],
+              page: 0,
+              size: 1,
+              total: 0,
+            })),
+          })}
+          catalog={makeMockCatalogApi()}
+          expenses={{
+            listExpenses: vi.fn(async () => ({
+              items: [
+                {
+                  expenseId: 'e-1',
+                  expenseDate: '2026-12-12',
+                  category: 'Staff Tea',
+                  amount: '300.00',
+                  paymentMode: 'CASH' as const,
+                  notes: null,
+                  relatedToType: 'STAFF' as const,
+                  relatedPartyName: null,
+                  employeeId: null,
+                  customerId: null,
+                  createdByUserId: 'u-1',
+                  createdByUsername: 'staff',
+                  createdByDisplayName: 'Staff',
+                  version: 1,
+                  createdAt: '2026-12-12T10:00:00Z',
+                  updatedAt: '2026-12-12T10:00:00Z',
+                },
+              ],
+              page: 0,
+              size: 100,
+              total: 1,
+            })),
+            createExpense: vi.fn(),
+            updateExpense: vi.fn(),
+          }}
+          billing={{
+            ...makeMockBillingApi(),
+            listBills: vi.fn(async () => ({
+              items: [
+                {
+                  billId: 'b-1',
+                  billNumber: 'BILL-1',
+                  status: 'ISSUED' as const,
+                  issueDate: '2026-12-12',
+                  issuedAt: '2026-12-12T10:00:00Z',
+                  total: '4500.00',
+                  paid: '4500.00',
+                  balanceDue: '0.00',
+                  customerName: null,
+                },
+              ],
+              page: 0,
+              size: 100,
+              total: 1,
+            })),
+          }}
+        />
+      </MemoryRouter>,
+    );
+
+    const analytics = await screen.findByLabelText('Business performance and growth analytics');
+    expect(within(analytics).getByText('Staff Tea')).toBeInTheDocument();
+    expect(within(analytics).getByText('Cotton Tshirt')).toBeInTheDocument();
+    expect(within(analytics).getByText(/Cash Collected: ₹3,000\.00 \(67%\)/)).toBeInTheDocument();
   });
 });

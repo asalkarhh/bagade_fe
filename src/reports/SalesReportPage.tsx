@@ -1,26 +1,33 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
 import { isAbortError, isApiClientError } from '../api/errors.ts';
+import { billingApi, type BillingApi } from '../billing/billingApi.ts';
+import type { BillSummary } from '../billing/types.ts';
 import { catalogApi, type CatalogApi } from '../catalog/catalogApi.ts';
 import { buildCategoryOptions } from '../catalog/categoryUtils.ts';
 import type { Category, SkuListItem } from '../catalog/types.ts';
+import { expensesApi, type ExpensesApi } from '../expenses/expensesApi.ts';
+import type { Expense } from '../expenses/types.ts';
 import { SkuPickerModal } from '../purchasing/components/SkuPickerModal.tsx';
 import { formatInrDisplay, formatSignedInrDisplay } from '../utils/inrPrice.ts';
 import { getShopLocalDateIso, getShopMonthStartDateIso } from '../utils/shopDate.ts';
 import { ReportErrorBanner } from './components/ReportErrorBanner.tsx';
 import { ReportPagination } from './components/ReportPagination.tsx';
+import { BusinessPerformanceCharts } from './components/BusinessPerformanceCharts.tsx';
 import {
   formatReportMoneyOrUnavailable,
   validateDateRange,
   validateOptionalPriceRange,
 } from './reportUtils.ts';
 import { reportsApi, type ReportsApi } from './reportsApi.ts';
-import type { SalesReport } from './types.ts';
+import type { BusinessOverview, CollectionsReport, SalesReport } from './types.ts';
 import '../catalog/ProductsPage.css';
 import './Reports.css';
 
 export interface SalesReportPageProps {
   api?: ReportsApi;
   catalog?: CatalogApi;
+  expenses?: ExpensesApi;
+  billing?: BillingApi;
 }
 
 const DEFAULT_PAGE_SIZE = 25;
@@ -31,9 +38,169 @@ interface SalesQueryState {
   error: { message: string; requestId?: string | null } | null;
 }
 
+interface FallbackInputs {
+  bills: BillSummary[];
+  expenses: Expense[];
+  collections: CollectionsReport | null;
+}
+
+interface OverviewQueryState {
+  key: string;
+  data: BusinessOverview | null;
+  fallback: FallbackInputs | null;
+}
+
+function parseIsoDayUtc(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+}
+
+function formatUtcDayIso(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function formatShortDayLabel(date: Date): string {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${date.getUTCDate()} ${months[date.getUTCMonth()]}`;
+}
+
+function buildFallbackOverview(
+  report: SalesReport,
+  fallback: FallbackInputs,
+): BusinessOverview {
+  const start = parseIsoDayUtc(report.from);
+  const end = parseIsoDayUtc(report.to);
+  const spanDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1);
+  const prevEnd = new Date(start.getTime() - 86_400_000);
+  const prevStart = new Date(prevEnd.getTime() - (spanDays - 1) * 86_400_000);
+
+  const dayMap = new Map<string, { label: string; sales: number; expenses: number }>();
+  for (let i = 0; i < Math.min(spanDays, 62); i += 1) {
+    const cur = new Date(start.getTime() + i * 86_400_000);
+    const key = formatUtcDayIso(cur);
+    dayMap.set(key, { label: formatShortDayLabel(cur), sales: 0, expenses: 0 });
+  }
+
+  for (const bill of fallback.bills) {
+    const entry = dayMap.get(bill.issueDate);
+    if (entry && bill.status !== 'CANCELLED') {
+      entry.sales += Number(bill.total) || 0;
+    }
+  }
+
+  const categoryTotals = new Map<string, number>();
+  let summedExpenses = 0;
+  for (const exp of fallback.expenses) {
+    const amt = Number(exp.amount) || 0;
+    summedExpenses += amt;
+    categoryTotals.set(exp.category, (categoryTotals.get(exp.category) ?? 0) + amt);
+    const entry = dayMap.get(exp.expenseDate);
+    if (entry) {
+      entry.expenses += amt;
+    }
+  }
+
+  const salesTotalNum = Number(report.netSales) || 0;
+  const grossProfitNum = report.costComplete && report.grossProfit !== null ? Number(report.grossProfit) : 0;
+  const gpRatio = report.costComplete && salesTotalNum > 0 ? grossProfitNum / salesTotalNum : 0;
+
+  const totalExpensesStr = report.operatingExpenses ?? summedExpenses.toFixed(2);
+  const totalExpensesNum = Number(totalExpensesStr) || 0;
+
+  const trend = Array.from(dayMap.entries()).map(([key, bucket]) => {
+    const dayProfit = report.costComplete
+      ? bucket.sales * gpRatio - bucket.expenses
+      : null;
+    return {
+      bucketKey: key,
+      label: bucket.label,
+      sales: bucket.sales.toFixed(2),
+      profit: dayProfit !== null ? dayProfit.toFixed(2) : null,
+      costComplete: report.costComplete,
+      purchases: '0.00',
+      expenses: bucket.expenses.toFixed(2),
+    };
+  });
+
+  const expenseBreakdown = Array.from(categoryTotals.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([category, amt]) => ({
+      category,
+      amount: amt.toFixed(2),
+      sharePercent: totalExpensesNum > 0 ? ((amt / totalExpensesNum) * 100).toFixed(1) : '0.0',
+    }));
+
+  const topProducts = [...report.items]
+    .sort((a, b) => (Number(b.netSales) || 0) - (Number(a.netSales) || 0))
+    .slice(0, 6)
+    .map((item) => ({
+      skuId: item.skuId,
+      skuCode: item.skuCode,
+      productName: item.productName,
+      size: item.size,
+      unitsSold: item.netUnitsSold,
+      netSales: item.netSales,
+      grossProfit: item.grossProfit,
+      costComplete: item.costComplete,
+    }));
+
+  const billsCount = fallback.bills.filter((b) => b.status !== 'CANCELLED').length;
+  const avgBill = billsCount > 0 ? (salesTotalNum / billsCount).toFixed(2) : '0.00';
+
+  return {
+    from: report.from,
+    to: report.to,
+    previousFrom: formatUtcDayIso(prevStart),
+    previousTo: formatUtcDayIso(prevEnd),
+    totalSales: report.netSales,
+    totalCogs: report.cogs,
+    grossProfit: report.grossProfit,
+    costComplete: report.costComplete,
+    totalPurchases: '0.00',
+    totalExpenses: totalExpensesStr,
+    netProfit: report.estimatedProfit,
+    billsCount,
+    netUnitsSold: report.netUnitsSold,
+    averageBillValue: avgBill,
+    grossMarginPercent:
+      report.costComplete && salesTotalNum > 0
+        ? ((grossProfitNum / salesTotalNum) * 100).toFixed(1)
+        : null,
+    netMarginPercent:
+      report.costComplete && report.estimatedProfit !== null && salesTotalNum > 0
+        ? (((Number(report.estimatedProfit) || 0) / salesTotalNum) * 100).toFixed(1)
+        : null,
+    cashNetCollected: fallback.collections
+      ? String(
+          (Number(fallback.collections.cashCollected) || 0) -
+            (Number(fallback.collections.cashRefunded) || 0),
+        )
+      : '0.00',
+    upiNetCollected: fallback.collections
+      ? String(
+          (Number(fallback.collections.upiCollected) || 0) -
+            (Number(fallback.collections.upiRefunded) || 0),
+        )
+      : '0.00',
+    previousSales: '0.00',
+    salesGrowthPercent: null,
+    previousProfit: null,
+    profitGrowthPercent: null,
+    previousPurchases: '0.00',
+    purchasesGrowthPercent: null,
+    previousExpenses: '0.00',
+    expensesGrowthPercent: null,
+    trend,
+    expenseBreakdown,
+    topProducts,
+  };
+}
+
 export function SalesReportPage({
   api = reportsApi,
   catalog = catalogApi,
+  expenses = expensesApi,
+  billing = billingApi,
 }: SalesReportPageProps) {
   const fromId = useId();
   const toId = useId();
@@ -69,8 +236,10 @@ export function SalesReportPage({
   const [categories, setCategories] = useState<Category[]>([]);
   const [skuModalOpen, setSkuModalOpen] = useState(false);
   const [queryState, setQueryState] = useState<SalesQueryState | null>(null);
+  const [overviewState, setOverviewState] = useState<OverviewQueryState | null>(null);
 
   const requestSeqRef = useRef(0);
+  const overviewSeqRef = useRef(0);
 
   useEffect(() => {
     document.title = 'Sales & Profit Report | Bagade Clothing';
@@ -97,6 +266,63 @@ export function SalesReportPage({
     () => JSON.stringify({ ...appliedFilters, page, pageSize, refreshTick }),
     [appliedFilters, page, pageSize, refreshTick],
   );
+  const overviewKey = useMemo(
+    () => JSON.stringify({ from: appliedFilters.from, to: appliedFilters.to, refreshTick }),
+    [appliedFilters.from, appliedFilters.to, refreshTick],
+  );
+
+  useEffect(() => {
+    const fetchOverview = api.getBusinessOverview;
+    if (!fetchOverview) {
+      return;
+    }
+    const controller = new AbortController();
+    const seq = ++overviewSeqRef.current;
+
+    fetchOverview(
+      { from: appliedFilters.from, to: appliedFilters.to },
+      controller.signal,
+    )
+      .then((data) => {
+        if (controller.signal.aborted || seq !== overviewSeqRef.current) {
+          return;
+        }
+        setOverviewState({ key: overviewKey, data, fallback: null });
+      })
+      .catch(async (err) => {
+        if (controller.signal.aborted || isAbortError(err) || seq !== overviewSeqRef.current) {
+          return;
+        }
+        const [billsRes, expensesRes, collectionsRes] = await Promise.allSettled([
+          billing.listBills(
+            { from: appliedFilters.from, to: appliedFilters.to, page: 0, size: 100 },
+            controller.signal,
+          ),
+          expenses.listExpenses(
+            { from: appliedFilters.from, to: appliedFilters.to, page: 0, size: 100 },
+            controller.signal,
+          ),
+          api.getCollectionsReport(
+            { from: appliedFilters.from, to: appliedFilters.to, page: 0, size: 1 },
+            controller.signal,
+          ),
+        ]);
+        if (controller.signal.aborted || seq !== overviewSeqRef.current) {
+          return;
+        }
+        setOverviewState({
+          key: overviewKey,
+          data: null,
+          fallback: {
+            bills: billsRes.status === 'fulfilled' ? billsRes.value.items : [],
+            expenses: expensesRes.status === 'fulfilled' ? expensesRes.value.items : [],
+            collections: collectionsRes.status === 'fulfilled' ? collectionsRes.value : null,
+          },
+        });
+      });
+
+    return () => controller.abort();
+  }, [api, appliedFilters.from, appliedFilters.to, billing, expenses, overviewKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -185,6 +411,18 @@ export function SalesReportPage({
   const isLoading = queryState === null || queryState.key !== activeKey;
   const report = queryState?.key === activeKey ? queryState.data : null;
   const error = queryState?.key === activeKey ? queryState.error : null;
+  const overview = useMemo(() => {
+    if (overviewState?.key !== overviewKey) {
+      return null;
+    }
+    if (overviewState.data) {
+      return overviewState.data;
+    }
+    if (overviewState.fallback && report) {
+      return buildFallbackOverview(report, overviewState.fallback);
+    }
+    return null;
+  }, [overviewKey, overviewState, report]);
 
   const isWholeShopView =
     report !== null &&
@@ -366,6 +604,10 @@ export function SalesReportPage({
                 </p>
               </div>
             </div>
+          ) : null}
+
+          {isWholeShopView && overview ? (
+            <BusinessPerformanceCharts overview={overview} />
           ) : null}
 
           <section aria-label="Sales totals across matching records">

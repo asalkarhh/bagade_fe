@@ -20,6 +20,39 @@ describe('reportsApi and formatting helpers', () => {
       const url = String(input);
       requestedUrls.push(url);
 
+      if (url.startsWith('/api/v1/reports/overview?')) {
+        return jsonResponse({
+          from: '2026-11-01',
+          to: '2026-11-26',
+          previousFrom: '2026-10-06',
+          previousTo: '2026-10-31',
+          totalSales: '15000.00',
+          totalCogs: '9000.00',
+          grossProfit: '6000.00',
+          costComplete: true,
+          totalPurchases: '8000.00',
+          totalExpenses: '1200.00',
+          netProfit: '4800.00',
+          billsCount: 10,
+          netUnitsSold: 18,
+          averageBillValue: '1500.00',
+          grossMarginPercent: '40.0',
+          netMarginPercent: '32.0',
+          cashNetCollected: '9000.00',
+          upiNetCollected: '6000.00',
+          previousSales: '12000.00',
+          salesGrowthPercent: '25.0',
+          previousProfit: '4000.00',
+          profitGrowthPercent: '20.0',
+          previousPurchases: '6000.00',
+          purchasesGrowthPercent: '33.3',
+          previousExpenses: '1000.00',
+          expensesGrowthPercent: '20.0',
+          trend: [],
+          expenseBreakdown: [],
+          topProducts: [],
+        });
+      }
       if (url.startsWith('/api/v1/reports/sales?')) {
         return jsonResponse({
           from: '2026-11-01',
@@ -114,6 +147,10 @@ describe('reportsApi and formatting helpers', () => {
     client.setUnauthorizedHandler(onUnauthorized);
     const api = createReportsApi(client);
 
+    await api.getBusinessOverview?.({
+      from: '2026-11-01',
+      to: '2026-11-26',
+    });
     await api.getSalesReport({
       from: '2026-11-01',
       to: '2026-11-26',
@@ -157,6 +194,7 @@ describe('reportsApi and formatting helpers', () => {
 
     expect(onUnauthorized).not.toHaveBeenCalled();
     expect(requestedUrls).toEqual([
+      '/api/v1/reports/overview?from=2026-11-01&to=2026-11-26',
       '/api/v1/reports/sales?from=2026-11-01&to=2026-11-26&categoryId=cat-1&minPrice=500.00&maxPrice=5000.00&page=0&size=25',
       '/api/v1/reports/vendors?from=2026-11-01&to=2026-11-26&snapshotDate=2026-11-26&vendorId=v-1&page=0&size=25',
       '/api/v1/reports/stock-ageing?categoryId=cat-1&skuId=sku-1&vendorId=v-1&page=1&size=10',

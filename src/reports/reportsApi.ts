@@ -1,5 +1,7 @@
 import { apiClient, type ApiClient } from '../api/client.ts';
 import type {
+  BusinessOverview,
+  BusinessOverviewParams,
   CollectionsReport,
   CollectionsReportParams,
   SalesReport,
@@ -21,6 +23,10 @@ function normalizeOptional(value: string | null | undefined): string | undefined
 }
 
 export interface ReportsApi {
+  getBusinessOverview?(
+    params: BusinessOverviewParams,
+    signal?: AbortSignal,
+  ): Promise<BusinessOverview>;
   getSalesReport(params: SalesReportParams, signal?: AbortSignal): Promise<SalesReport>;
   getVendorReport(params: VendorReportParams, signal?: AbortSignal): Promise<VendorReport>;
   getStockAgeingReport(params: StockAgeingParams, signal?: AbortSignal): Promise<StockAgeingReport>;
@@ -36,6 +42,19 @@ export interface ReportsApi {
 
 export function createReportsApi(client: ApiClient = apiClient): ReportsApi {
   return {
+    async getBusinessOverview(
+      params: BusinessOverviewParams,
+      signal?: AbortSignal,
+    ): Promise<BusinessOverview> {
+      return client.get<BusinessOverview>('/reports/overview', {
+        query: {
+          from: params.from.trim(),
+          to: params.to.trim(),
+        },
+        signal,
+      });
+    },
+
     async getSalesReport(params: SalesReportParams, signal?: AbortSignal): Promise<SalesReport> {
       return client.get<SalesReport>('/reports/sales', {
         query: {
